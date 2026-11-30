@@ -21,8 +21,6 @@ Evidence-grounded review of clinical-trial reporting: registry checks, an LLM ab
 
 **Registry Checks + LLM Abstract Reader + Quote Validation + Human Review + Pipeline Observability + CI/CD to Cloud Run**
 
-[Open the dashboard](https://trialtrace-dashboard-1061960202985.us-central1.run.app) (Google sign-in with an allowlisted email)
-
 </div>
 
 TrialTrace helps reviewers trace clinical-trial reporting back to its sources. It brings together ClinicalTrials.gov records and linked PubMed abstracts, checks whether registered outcomes are reported, and presents findings with supporting evidence and a review history.
@@ -35,7 +33,6 @@ The project combines deterministic registry checks, an LLM abstract reader, evid
 | --- | --- | --- |
 | **v1 · Registry and abstract validation** | Validate registered trial outcomes against results published in the registry and linked paper abstracts. Track changes between captured registry versions, results-posting status, completion timelines, and sponsor reporting counts | Implemented |
 | **v2 · Safety** | Extract safety statements from abstracts and compare them with registry adverse-event evidence | Planned extension |
-| **v3 · Full-paper text analysis** | Validate registered outcomes against full paper texts and trace supporting evidence across paper sections | Planned extension |
 
 **All safety-related work belongs to project v2.** This includes adverse-event ingestion and parsing, database tables and migrations, statement extraction, numeric and time-window comparisons, assisted matching, review tools, and supporting documentation.
 
@@ -71,7 +68,7 @@ About 42% of outcomes are called "unclear" and sent to a reviewer. That is routi
 
 **Evidence-expansion verdict (2026-11-24): neither the fixed expansion baseline nor the agent showed enough practical benefit to justify shipping as part of V1.** On 25 outcomes, V1 had 17 correct final statuses, the expansion baseline 18, and the agent 19. The agent's one-case advantage over the baseline does not establish a meaningful improvement; it used 350 tool/model calls versus 346. Both expansion approaches made one primary false upgrade, missing the target of zero.
 
-The strict model-drafted labels classified 27 of 40 unresolved outcomes as not identified in the readable sources; only 165 of 344 fetched papers had open-access full text. This points to source coverage as the main limit in this experiment. Keep V1 as the core and prioritize wording that states exactly which sources were searched when reporting an abstention. Keep expansion code and guards as experimental work. These results do not prove either approach useless in general: the sample is small, labels had no human review, each configuration ran once, and run 2 followed fixes informed by locked-test errors.
+The strict model-drafted labels classified 27 of 40 unresolved outcomes as not identified in the readable sources; only 165 of 344 fetched papers had open-access full text. This points to source coverage as the main limit in this experiment. V1 stays the core. Keep expansion code and guards as experimental work. These results do not prove either approach useless in general: the sample is small, labels had no human review, each configuration ran once, and run 2 followed fixes informed by locked-test errors.
 
 This source-expansion baseline uses model calls and is separate from the keyword baseline in the V1 results above. Full-paper expansion was tested experimentally; it is not a shipped feature. Details: [evidence-expansion results](docs/EVIDENCE_EXPANSION_RESULTS.md).
 
@@ -156,7 +153,7 @@ The v1 registry and abstract workflow uses outcomes from the latest saved regist
 
 Each captured registry snapshot has a content hash and capture date, allowing findings to be traced to the record used for analysis.
 
-**Not identified** in v1 means supporting reporting was not identified in the available abstract text. Full-paper text analysis belongs to v3. Findings describe evidence and differences for human review. Sponsor summaries describe the ingested corpus, and missing data retain an explicit unknown state.
+**Not identified** in v1 means supporting reporting was not identified in the available abstract text. Full-paper text analysis was tested experimentally and not adopted. Findings describe evidence and differences for human review. Sponsor summaries describe the ingested corpus, and missing data retain an explicit unknown state.
 
 ## Run locally
 
@@ -251,3 +248,7 @@ docs/               Workflows, deployment, and design decisions
 ```
 
 The dashboard is deployed using Google Cloud Run and Cloud SQL, with raw-source backup in Google Cloud Storage. **CI/CD:** every push to `main` runs the tests (`ci.yml`); when they pass, `deploy.yml` builds the Docker image, pushes it to Artifact Registry and updates the Cloud Run service. GitHub signs in to Google with Workload Identity Federation, so no key file is stored. The [deployment guide](docs/DEPLOY_GCP.md) describes its configuration, and [workflow diagrams](docs/WORKFLOWS.md) expand on the data flow.
+
+## License
+
+[MIT](LICENSE)
