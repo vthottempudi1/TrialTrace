@@ -55,4 +55,5 @@ class Settings(BaseSettings):
     paper_reader_temperature: float | None = None               # None = not sent (this model rejects 0)
     paper_reader_max_papers: int = Field(default=10, gt=0)      # most listed papers read per trial (lowest PMIDs first); rarely reached
     safety_match_dir: Path = Path("outputs/safety-matches")  # evidence packets and append-only human decisions
-    llm_timeout_seconds: float = Field(default=240.0, gt=0)      # a model answer can take longer than a web page
+    llm_timeout_seconds: float = Field(default=60.0, gt=0)      # a model answer can take longer than a web page
+    safety_llm_timeout_seconds: float = Field(default=240.0, gt=0)   # safety reads of long abstracts need longer; other model calls keep llm_timeout_seconds

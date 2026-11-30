@@ -21,7 +21,7 @@ from trialtrace.llm import LLMResult, call_llm
 from trialtrace.config import Settings
 from trialtrace.parse.pubmed_parser import Paper
 from trialtrace.safety.safety_llm import (
-    SAFETY_PROMPT, ModelSafetyReading, ModelSafetyStatement, read_safety_with_llm,
+    SAFETY_PROMPT, ModelSafetyReading, ModelSafetyStatement, read_safety_with_llm, with_safety_timeout,
 )
 
 ENSEMBLE_VERSION = "safety-ensemble-v1"
@@ -124,7 +124,7 @@ def judge_one(statement: ModelSafetyStatement, abstract: str, settings: Settings
               client: OpenAI | None, sleep: Callable[[float], None]) -> tuple[bool, LLMResult]:
     """Ask the judge model to keep or drop one statement. Anything unclear is a drop (the safe side)."""
     prompt = JUDGE_INTRO.format(rules=rules_text(), statement=describe(statement), abstract=abstract)
-    result = call_llm(prompt, reader_settings_for(settings, judge_model), client=client, sleep=sleep)
+    result = call_llm(prompt, with_safety_timeout(reader_settings_for(settings, judge_model)), client=client, sleep=sleep)
     if result.status != "ok" or result.text is None:
         return False, result
     match = re.search(r"\{.*\}", result.text, re.DOTALL)

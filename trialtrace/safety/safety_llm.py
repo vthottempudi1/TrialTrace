@@ -183,6 +183,12 @@ class ModelSafetyReading(BaseModel):
     llm: LLMResult | None = None                    # model, tokens, time (None if no call was made)
 
 
+def with_safety_timeout(settings: Settings) -> Settings:
+    """A copy of the settings whose model wait is at least the safety timeout. Other model calls are not affected."""
+    wait = max(settings.llm_timeout_seconds, settings.safety_llm_timeout_seconds)
+    return settings.model_copy(update={"llm_timeout_seconds": wait})
+
+
 def safety_prompt_hash() -> str:
     """A short fingerprint of the prompt text: it changes whenever the prompt changes."""
     return hashlib.sha256(SAFETY_PROMPT.encode("utf-8")).hexdigest()[:12]
@@ -755,7 +761,7 @@ def read_safety_with_llm(
         return ModelSafetyReading(pmid=paper.pmid, status="failed", error_code="bad_target_id")
     prompt = f"Target study registry ID: {target_nct_id or 'not supplied (do not attribute multi-study results)'}\n\n"
     prompt += SAFETY_PROMPT.format(abstract=abstract)
-    llm = call_llm(prompt, settings, client=client, sleep=sleep)
+    llm = call_llm(prompt, with_safety_timeout(settings), client=client, sleep=sleep)
     if llm.status != "ok" or llm.text is None:
         return ModelSafetyReading(pmid=paper.pmid, status="failed", error_code=llm.error_code, llm=llm)
     return reading_from_answer(paper.pmid, abstract, llm.text, llm, target_nct_id=target_nct_id)

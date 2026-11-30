@@ -393,3 +393,12 @@ def test_an_elliptical_none_for_the_named_group_counts_as_none():
 def test_an_elliptical_no_difference_is_not_none():
     quote = "Deaths were few in the placebo group, no difference in the ADA groups."
     assert not says_none("death", None, quote, "ADA groups")
+
+
+def test_safety_timeout_is_longer_without_changing_other_model_calls():
+    from trialtrace.config import Settings
+    from trialtrace.safety.safety_llm import with_safety_timeout
+    settings = Settings()
+    assert settings.llm_timeout_seconds == 60.0
+    assert with_safety_timeout(settings).llm_timeout_seconds == 240.0
+    assert settings.llm_timeout_seconds == 60.0
