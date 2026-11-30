@@ -53,7 +53,10 @@ PERCENT_TOLERANCE = 1.0                     # count / denominator may differ fro
 
 NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
                 "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"]
-NUMBER_TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\b(?:" + "|".join(NUMBER_WORDS) + r")\b", re.IGNORECASE)
+TENS_WORDS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+UNIT_WORDS = NUMBER_WORDS[1:10]                             # one .. nine
+TENS_AND_UNITS = r"(?:" + "|".join(TENS_WORDS) + r")(?:[- ](?:" + "|".join(UNIT_WORDS) + r"))?"
+NUMBER_TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\b(?:" + TENS_AND_UNITS + "|" + "|".join(NUMBER_WORDS) + r")\b", re.IGNORECASE)
 PERCENT_SIGN = re.compile(r"\s?(?:%|percent\b|per cent\b)", re.IGNORECASE)
 LIST_GAP = re.compile(r"\s*(?:,|and|,\s*and|or|vs\.?|versus|to|-|–)\s*", re.IGNORECASE)   # between "12" and "15%" in "12 and 15%"
 ABSENCE_WORDS = {"no", "none", "zero", "without", "not", "never", "neither", "nor"}
@@ -103,7 +106,7 @@ Answer with JSON only, no other text:
       "measure": "participant_proportion or time_to_event",
       "attribution_quote": "for a multi-trial abstract: the local target-trial evidence span; otherwise null",
       "term": "for event: the event's name copied exactly from the quote; for death and serious: null",
-      "arm": "the treatment group, copied exactly; keep age/subgroup information separately in population; null if no treatment group is stated",
+      "arm": "the treatment group, copied exactly from the abstract (the sentence, or the rest of the abstract when the sentence does not name it); keep age/subgroup information separately in population; if the abstract names exactly one study treatment and the sentence does not name a group, use that treatment name; null if no treatment group is stated or the group is unclear",
       "population": "the age or other subgroup this number describes, copied exactly; null when unrestricted or unstated",
       "event_scope": "serious only when explicitly serious, non_serious only when explicitly non-serious, all when explicitly all severity levels, otherwise unspecified",
       "detail_level": "total for an explicitly stated total, component for a cause-specific death or a part of a combined event class, otherwise unspecified",
@@ -206,7 +209,7 @@ def safety_input_hash(abstract: str, info: dict, target_nct_id: str | None = Non
 def number_tokens(text: str) -> list[tuple[float, int, bool]]:
     """Every number written in the text as (value, position, is it a percent).
 
-    Reads digits ("41.6", "5·4", "1,914") and the words zero to twenty. A number is a percent when % or
+    Reads digits ("41.6", "5·4", "1,914") and the words zero to ninety-nine. A number is a percent when % or
     "percent" follows it, or when it is in a list that ends in one ("12 and 15%": both are percents).
     """
     text = text.replace("·", ".")                               # same length, so positions stay right
@@ -215,6 +218,9 @@ def number_tokens(text: str) -> list[tuple[float, int, bool]]:
         word = match.group(0).lower()
         if word in NUMBER_WORDS:
             value = float(NUMBER_WORDS.index(word))
+        elif word[0].isalpha():
+            parts = re.split(r"[- ]", word)              # "twenty-three" -> 20 + 3
+            value = float(TENS_WORDS[parts[0]] + (NUMBER_WORDS.index(parts[1]) if len(parts) > 1 else 0))
         else:
             value = float(word.replace(",", ""))
         found.append([value, match.start(), match.end(), PERCENT_SIGN.match(text, match.end()) is not None])
@@ -283,7 +289,7 @@ def sentence_number(abstract: str, position: int) -> int:
     return len(spans)
 
 
-def says_none(kind: str, term: str | None, quote: str) -> bool:
+def says_none(kind: str, term: str | None, quote: str, arm: str | None = None) -> bool:
     """True if the quote says in words that there were none of this death / serious event / named event.
 
     Looks in the clause that holds the keyword for a word of absence ("no", "none", "without", "not", a written 0).
@@ -299,14 +305,57 @@ def says_none(kind: str, term: str | None, quote: str) -> bool:
         name = term or ""
         start = find_name(name, quote)
         span = (start, start + len(name)) if start is not None else None
+    if arm_clause_opens_with_none(quote, arm):
+        return True
     clause = quote
     if span is not None:
         left, right = clause_bounds(quote, span[0], span[1])
         clause = quote[left:right]
     words = re.findall(r"[a-z]+", clause.lower())
-    if any(word in NOT_AN_ABSENCE for word in words):
+    term_words = set(re.findall(r"[a-z]+", (term or "").lower()))
+    # "no difference in deaths" is not "no deaths", but a word that is part of the event's own name is fine:
+    # "no patient had an increase in intraocular pressure" does say there were none.
+    if any(word in NOT_AN_ABSENCE and word not in term_words for word in words):
         return False
-    return any(word in ABSENCE_WORDS for word in words) or 0.0 in numbers_in_text(clause)
+    if any(word in ABSENCE_WORDS for word in words) or 0.0 in numbers_in_text(clause):
+        return True
+    return list_item_after_absence(quote, clause, left_of_clause=span is not None)
+
+
+def arm_clause_opens_with_none(quote: str, arm: str | None) -> bool:
+    """True for the elliptical "two malignancies in the placebo group, none in the ADA groups" (arm = the ADA groups).
+
+    The clause that names the arm must START with "none" or "no" and say nothing like "no difference".
+    """
+    if not arm:
+        return False
+    start = quote.lower().find(arm.lower())
+    if start == -1:
+        return False
+    left, right = clause_bounds(quote, start, start + len(arm))
+    words = re.findall(r"[a-z]+", quote[left:right].lower())
+    if not words or words[0] not in ("none", "no", "zero") or any(word in NOT_AN_ABSENCE for word in words):
+        return False
+    return not re.search(r"\d", quote[left:right].replace("zero", ""))
+
+
+def list_item_after_absence(quote: str, clause: str, left_of_clause: bool) -> bool:
+    """True if the clause is one short item of a list that an earlier clause opened with a word of absence.
+
+    "There were no reports of myopathy, myositis or rhabdomyolysis": for "myositis" the clause is only
+    "myositis or rhabdomyolysis", and the "no" sits in the clause before it.
+    """
+    if not left_of_clause:
+        return False
+    stripped = clause.strip().rstrip(".")
+    item_words = re.findall(r"[a-z]+", stripped.lower())
+    if not item_words or len(item_words) > 6 or re.search(r"\d", stripped) or {"was", "were", "had", "have", "has"} & set(item_words):
+        return False                                # a full clause of its own, not a list item
+    before = quote[:quote.find(clause)] if clause in quote else ""
+    earlier = re.findall(r"[a-z]+", before.lower())
+    if any(word in NOT_AN_ABSENCE for word in earlier):
+        return False
+    return any(word in ABSENCE_WORDS for word in earlier)
 
 
 def check_statement(entry, abstract: str) -> ModelSafetyStatement:
@@ -512,7 +561,10 @@ def check_descriptions(statement: ModelSafetyStatement, entry: dict, abstract: s
     if statement.cause is not None and not written_in(statement.cause, quote.text):
         return "cause_not_in_quote"
     if statement.treatment_related and not RELATED_WORDS.search(quote.text):
-        return "related_not_in_quote"
+        # The counts and the event are still supported by the quote; only the "related to treatment" claim is not.
+        # Keep the statement, drop the claim, and say so, instead of throwing the whole statement away.
+        statement.treatment_related = False
+        statement.validation_notes.append("The model called this treatment-related, but the quote does not say so; the claim was dropped.")
     if statement.all_cause and not ALL_CAUSE_WORDS.search(quote.text):
         return "all_cause_not_in_quote"
     return None
@@ -565,7 +617,7 @@ def check_none_occurred(statement: ModelSafetyStatement, entry: dict, abstract: 
     if statement.negated:
         if (statement.count or 0) > 0 or (statement.percent or 0) > 0:
             return "none_with_a_number"
-        if not says_none(kind, statement.term, quote.text):
+        if not says_none(kind, statement.term, quote.text, statement.arm):
             return "none_not_in_quote"
         statement.count = 0
     return None

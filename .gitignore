@@ -32,3 +32,9 @@ evals/safety/challenge/*
 
 # Safety work deferred pending evaluation metrics
 # /trialtrace/safety/
+
+# Safety write-ups stay local (not pushed)
+docs/SAFETY_*.md
+docs/articles/04_safety_*.md
+docs/articles/05_safety_*.md
+docs/articles/06_safety_*.md

@@ -133,7 +133,6 @@ def test_an_abstract_with_no_safety_statements_is_ok_and_empty(settings):
     (statement(none_occurred=True), "none_not_in_quote"),                                   # the sentence reports deaths
     (statement(count=6, grade="grade 5"), "grade_not_in_quote"),
     (statement(count=6, cause="cardiovascular"), "cause_not_in_quote"),
-    (statement(count=6, treatment_related=True), "related_not_in_quote"),
     (statement(count=6, all_cause=True), "all_cause_not_in_quote"),
     (statement("serious", SERIOUS, percent=40), "percent_not_in_quote"),                   # a rounded percent
     (statement("event", EVENTS, percent=21), "missing_term"),
@@ -338,3 +337,59 @@ def test_the_prompt_names_the_scope_rules_from_the_v2_audit():
     for phrase in ("designed to change or prevent", "BEFORE the study treatment", "a bound, an approximation or a range",
                    "appropriate shock", "No significant", "one entry for the total"):
         assert phrase in SAFETY_PROMPT
+
+
+# --- v7 guard fixes: valid sentences that v6 rejected (D86 open problems 1 and 2) ----------------
+
+def test_says_none_accepts_every_item_of_a_list_that_starts_with_no():
+    quote = "There were no reports of myopathy, myositis or rhabdomyolysis."
+    for term in ("myopathy", "myositis", "rhabdomyolysis"):
+        assert says_none("event", term, quote)
+
+
+def test_says_none_accepts_a_word_that_is_part_of_the_event_name():
+    quote = ("There were no clinically significant biomicroscopy or visual acuity findings, and no patient "
+             "experienced a clinically significant increase in intraocular pressure (≥10 mm Hg).")
+    assert says_none("event", "clinically significant increase in intraocular pressure", quote)
+
+
+def test_says_none_still_rejects_a_list_item_that_is_a_clause_of_its_own():
+    assert not says_none("event", "myositis", "Myopathy was rare, myositis was reported in 3 patients.")
+    assert not says_none("event", "rash", "There was no difference in rash.")           # "no difference" is not "no rash"
+    assert not says_none("death", None, "There was no difference in deaths.")
+
+
+def test_an_unsupported_related_claim_is_dropped_but_the_statement_is_kept(settings):
+    quote = ("The most common adverse events associated with oral treprostinil were headache (71%), "
+             "diarrhea (55%), nausea (46%).")
+    abstract = f"We enrolled 100 patients. {quote}"
+    entry = statement("event", quote, term="headache", arm="oral treprostinil", percent=71, treatment_related=True)
+    reading, _ = run(answer(entry), settings, abstract=abstract)
+    kept = reading.statements[0]
+    assert reading.rejected == [] and kept.percent == 71
+    assert kept.treatment_related is False and any("claim was dropped" in note for note in kept.validation_notes)
+
+
+def test_a_related_claim_the_quote_supports_is_kept(settings):
+    quote = "Headache (71%) was treatment-related in the drug group."
+    abstract = f"We enrolled 100 patients. {quote}"
+    entry = statement("event", quote, term="headache", arm="drug group", percent=71, treatment_related=True)
+    reading, _ = run(answer(entry), settings, abstract=abstract)
+    assert reading.statements[0].treatment_related is True
+
+
+def test_word_numbers_above_twenty_are_read():
+    from trialtrace.safety.safety_llm import number_tokens
+    values = [value for value, _, _ in number_tokens("Twenty-three percent, thirty patients and forty five")]
+    assert values == [23.0, 30.0, 45.0]
+
+
+def test_an_elliptical_none_for_the_named_group_counts_as_none():
+    quote = "There were two malignancies in the placebo group, none in the ADA groups."
+    assert says_none("event", "malignancies", quote, "ADA groups")
+    assert not says_none("event", "malignancies", quote, "placebo group")      # the placebo group had two
+
+
+def test_an_elliptical_no_difference_is_not_none():
+    quote = "Deaths were few in the placebo group, no difference in the ADA groups."
+    assert not says_none("death", None, quote, "ADA groups")
