@@ -70,7 +70,15 @@ About 42% of outcomes are called "unclear" and sent to a reviewer. That is routi
 
 The strict model-drafted labels classified 27 of 40 unresolved outcomes as not identified in the readable sources; only 165 of 344 fetched papers had open-access full text. This points to source coverage as the main limit in this experiment. V1 stays the core. Keep expansion code and guards as experimental work. These results do not prove either approach useless in general: the sample is small, labels had no human review, each configuration ran once, and run 2 followed fixes informed by locked-test errors.
 
-This source-expansion baseline uses model calls and is separate from the keyword baseline in the V1 results above. Full-paper expansion was tested experimentally; it is not a shipped feature. Details: [evidence-expansion results](docs/EVIDENCE_EXPANSION_RESULTS.md).
+This source-expansion baseline uses model calls and is separate from the keyword baseline in the V1 results above. Full-paper expansion was tested experimentally; it is not a shipped feature.
+
+| Locked test, 25 outcomes | V1 | Expansion baseline | Agent |
+| --- | --- | --- | --- |
+| Correct final status | 17 | 18 | 19 |
+| False upgrades (primary / secondary) | 0 / 0 | 1 / 1 | 1 / 0 |
+| Tool and model calls | 0 | 346 | 350 |
+
+Limits: 25 outcomes, labels drafted by a model with no human review, one run each, and run 2 followed fixes informed by the locked-test errors.
 
 A follow-up table audit found no missed results in the open-access tables of the 27 not-identified outcomes. Picture tables, figures and supplements were not read.
 
