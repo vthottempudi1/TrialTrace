@@ -143,7 +143,7 @@ flowchart TB
     API --> EXPORT
 ```
 
-The dashboard uses the Python application and PostgreSQL directly. The optional API exposes stored data, exports, and review operations. Ingestion saves raw downloads locally and, when `TRIALTRACE_RAW_BUCKET` is configured, uploads the files and metadata to Google Cloud Storage. The deployed bucket is `gs://trialtrace-514821-raw` in `us-central1`. The current hosted dashboard reads its evidence from PostgreSQL; bucket uploads are performed by the configured ingestion process.
+**In production**, the Streamlit dashboard runs on Google Cloud Run (built by GitHub Actions, stored in Artifact Registry), signs users in with Google, reads its evidence from Cloud SQL for PostgreSQL 16, gets its secrets from Secret Manager, and backs up raw source files to Cloud Storage. The OpenAI abstract reader is the only external model service. Locally, the same code runs against your own PostgreSQL. The dashboard uses the Python application and the database directly. The optional API exposes stored data, exports, and review operations. Ingestion saves raw downloads locally and, when `TRIALTRACE_RAW_BUCKET` is configured, uploads the files and metadata to Google Cloud Storage. The deployed bucket is `gs://trialtrace-514821-raw` in `us-central1`. The current hosted dashboard reads its evidence from PostgreSQL; bucket uploads are performed by the configured ingestion process.
 
 ### From a trial to a reviewed finding
 
