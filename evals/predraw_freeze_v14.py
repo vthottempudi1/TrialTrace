@@ -28,8 +28,12 @@ TRACKED_CODE = [
     "trialtrace/safety/safety_llm.py", "trialtrace/safety/safety_arm.py", "trialtrace/safety/safety_event.py", "trialtrace/safety/safety_compare.py",
     "trialtrace/safety/safety_baseline.py", "trialtrace/safety/read_safety.py", "trialtrace/config.py", "trialtrace/contracts.py",
     "evals/safety_v4_reference.py", "evals/safety_semantic_scoring.py", "evals/score_safety_v4.py", "evals/safety_overlap_check.py",
-    "evals/safety_v14_screen.py", "evals/predraw_freeze_v14.py",
+    "evals/safety_v14_screen.py", "evals/predraw_freeze_v14.py", "evals/select_safety_v14.py", "evals/run_safety_v14_synthetic.py",
+    "trialtrace/safety/safety_identity.py", "trialtrace/safety/safety_parser.py", "trialtrace/paper_reader.py", "trialtrace/llm.py",
+    "trialtrace/parse/pubmed_parser.py", "trialtrace/sources/registry.py", "trialtrace/sources/pubmed.py",
+    "tests/test_select_safety_v14.py", "tests/test_run_safety_v14_synthetic.py", "tests/test_safety_v14_screen.py", "tests/test_safety_overlap_check.py",
 ]
+EXECUTED_BY = ["evals.select_safety_v14", "evals.run_safety_v14_synthetic", "evals.safety_semantic_scoring", "evals.score_safety_v4"]
 IGNORED_INPUTS = [
     "docs/SAFETY_FRESH_DRAW_RULES.md", "docs/SAFETY_CONVENTIONS_PROPOSAL_V13.md", "docs/SAFETY_V13_LABELLING_INSTRUCTIONS.md",
     "docs/SAFETY_REFERENCE_AMENDMENT_1.json", "docs/SAFETY_REFERENCE_AMENDMENT_2.json", "docs/SAFETY_REFERENCE_AMENDMENT_3.json",
@@ -67,6 +71,22 @@ def snapshot(files, target):
         os.chmod(destination, stat.S_IREAD)
 
 
+def executed_code_problems():
+    """Every repository .py file the frozen runners actually load must be tracked and unmodified (all of them are hashed, on top of the listed files); no untracked or ignored .py may exist
+    in the code folders (a clean tracked tree alone cannot show that all executed code is frozen)."""
+    import importlib
+    root = Path.cwd().resolve()
+    for name in EXECUTED_BY:
+        importlib.import_module(name)
+    loaded = sorted({str(Path(m.__file__).resolve().relative_to(root)).replace(os.sep, "/") for m in list(sys.modules.values())
+                     if getattr(m, "__file__", None) and str(Path(m.__file__).resolve()).startswith(str(root)) and str(m.__file__).endswith(".py")})
+    tracked = set(git("ls-files").splitlines())
+    problems = [f"loaded but not tracked: {name}" for name in loaded if name not in tracked]
+    extra = git("status", "--porcelain", "--ignored", "--", "trialtrace", "evals", "tests", "*.py").splitlines()
+    problems += [f"untracked or ignored code file: {line[3:]}" for line in extra if line[:2] in ("??", "!!") and line[3:].endswith(".py")]
+    return loaded, problems
+
+
 def freeze_system():
     changed = git("status", "--porcelain", "--untracked-files=no")
     if changed:
@@ -74,6 +94,9 @@ def freeze_system():
     missing = [name for name in TRACKED_CODE + IGNORED_INPUTS if not Path(name).exists()]
     if missing:
         raise SystemExit("missing inputs: " + ", ".join(missing))
+    loaded, problems = executed_code_problems()
+    if problems:
+        raise SystemExit("executed code is not fully frozen:" + chr(10) + chr(10).join(problems))
     from trialtrace.config import Settings
     from trialtrace.safety.safety_llm import safety_prompt_hash
     settings = Settings()
@@ -91,13 +114,13 @@ def freeze_system():
         "model_settings": {"reader_model": settings.paper_reader_model, "reader_temperature": settings.paper_reader_temperature,
                            "safety_timeout_seconds": settings.safety_llm_timeout_seconds},
         "python": sys.version, "packages": packages, "pip_freeze_sha256": hashlib.sha256(freeze_output.encode()).hexdigest(),
-        "tracked_code": {name: sha(name) for name in TRACKED_CODE}, "ignored_inputs": {name: sha(name) for name in IGNORED_INPUTS},
+        "tracked_code": {name: sha(name) for name in sorted(set(TRACKED_CODE) | set(loaded))}, "loaded_repository_modules": loaded, "ignored_inputs": {name: sha(name) for name in IGNORED_INPUTS},
         "seeds": {"candidate_order": SEED_ORDER, "second_labeller_sample": SEED_SECOND_LABELLER}, "sizes": SIZES, "registry_filter": REGISTRY_FILTER,
         "aims": AIMS, "safety_tests": tests.stdout.strip().splitlines()[-1] if tests.stdout.strip() else "no output",
         "snapshot": "evals/safety_v14/system_snapshot (read-only copies of every hashed file)",
         "external_timestamp": "none; a local commit is not an external timestamp",
     }
-    snapshot(TRACKED_CODE + IGNORED_INPUTS, FOLDER / "system_snapshot")
+    snapshot(sorted(set(TRACKED_CODE) | set(loaded)) + IGNORED_INPUTS, FOLDER / "system_snapshot")
     write_once(FOLDER / "system_freeze.json", record)
 
 
@@ -157,12 +180,13 @@ def freeze_labels(args):
         raise SystemExit("freeze the candidate order first")
     if (FOLDER / "run").exists():
         raise SystemExit("a model run already exists; the label freeze must come before any model output")
-    if not args.files or not args.provenance:
-        raise SystemExit("give --files (label files) and --provenance (the labeller's own statement of provenance)")
+    if not args.files or not args.provenance or not args.reviewers:
+        raise SystemExit("give --files, --provenance and --reviewers exactly as the owner states them (use 'not stated' when unknown; it stays unknown)")
     write_once(FOLDER / "reference_freeze.json", {
         "kind": "reference_label_freeze", "frozen_at": now(), "candidate_order_freeze_sha256": sha(order_path),
         "label_files": {name: sha(name) for name in args.files}, "provenance_as_stated_by_owner": args.provenance,
-        "second_labeller": args.second_labeller, "ai_cross_check": args.ai_cross_check, "system_output_seen_by_labeller": False})
+        "reviewers_as_stated": args.reviewers, "second_labeller_as_stated": args.second_labeller, "ai_assistance_as_stated": args.ai_assistance,
+        "note": "values are recorded exactly as stated; 'not stated' means unknown and is never read as none", "system_output_seen_by_labeller": False})
 
 
 def main():
@@ -170,8 +194,9 @@ def main():
     parser.add_argument("stage", choices=["system", "order", "labels"])
     parser.add_argument("--files", nargs="*")
     parser.add_argument("--provenance")
-    parser.add_argument("--second-labeller", default="not available (exploratory)")
-    parser.add_argument("--ai-cross-check", default="not stated")
+    parser.add_argument("--reviewers", help="who actually labelled or reviewed, with roles, as the owner states it")
+    parser.add_argument("--second-labeller", default="not stated")
+    parser.add_argument("--ai-assistance", default="not stated")
     args = parser.parse_args()
     {"system": freeze_system, "order": freeze_order, "labels": lambda: freeze_labels(args)}[args.stage]()
 

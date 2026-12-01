@@ -64,11 +64,11 @@ class Seen:
         return None
 
 
-def harvest_previous(root="evals"):
-    """Every nct_id, pmid and abstract in earlier evaluation folders (json and jsonl)."""
+def harvest_previous(root="evals", skip=("safety_v14",)):
+    """Every nct_id, pmid and abstract in earlier evaluation folders (json and jsonl). The folders in `skip` (the fresh draw itself) are not earlier sets."""
     seen = Seen()
     for path in Path(root).rglob("*"):
-        if path.suffix not in (".json", ".jsonl"):
+        if path.suffix not in (".json", ".jsonl") or any(part in skip for part in path.parts):
             continue
         try:
             text = path.read_text(encoding="utf-8")
@@ -102,16 +102,20 @@ def fill(candidates, previous, filled_sets, wanted, qualifies=lambda candidate: 
     in order, until `wanted` are accepted or the candidates run out (then the shortfall is reported, never filled from outside the order).
     Every accepted candidate is added to `previous`, so a later set cannot reuse it."""
     accepted, log = [], []
-    for position, candidate in enumerate(candidates, start=1):
-        if len(accepted) == wanted:
-            break
+    if wanted <= 0:
+        return accepted, log
+    for position, candidate in enumerate(candidates, start=1):       # candidates may be a lazy generator: nothing beyond the last needed one is fetched
         reason = previous.reason(candidate)
         for other in filled_sets:
             reason = reason or other.reason(candidate)
-        if reason is None and not qualifies(candidate):
-            reason = "does_not_qualify"
+        if reason is None:
+            verdict = qualifies(candidate)
+            if verdict is not True:
+                reason = verdict if isinstance(verdict, str) else "does_not_qualify"
         log.append({"position": position, "nct_id": candidate.get("nct_id"), "pmid": candidate.get("pmid"), "decision": reason or "accepted"})
         if reason is None:
             accepted.append(candidate)
             previous.add(candidate.get("nct_id"), candidate.get("pmid"), candidate.get("abstract"))
+            if len(accepted) == wanted:
+                break
     return accepted, log
