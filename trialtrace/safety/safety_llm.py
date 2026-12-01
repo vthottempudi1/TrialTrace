@@ -66,11 +66,12 @@ ABSENCE_WORDS = {"no", "none", "zero", "without", "not", "never", "neither", "no
 RELATED_WORDS = re.compile(r"related|attributed|attributable|due to", re.IGNORECASE)
 ALL_CAUSE_WORDS = re.compile(r"\ball[- ]causes?\b|\bany causes?\b", re.IGNORECASE)
 # A number written with one of these is a bound or an estimate, not the number of participants: "less than 4%", "10% or more"
+WORD_NUMBER = "|".join(NUMBER_WORDS + list(TENS_WORDS))      # "two to four patients" is a range as well as "2 to 4 patients"
 INEXACT_BEFORE = re.compile(
     r"(?:less than|fewer than|more than|greater than|at least|at most|up to|as many as|approximately|about|around|nearly|"
-    r"almost|roughly|over|under|below|above|[<>≤≥⩽⩾~≈])\s*$|\d\s*(?:%|percent)?\s*(?:-|–|—|to)\s*$", re.IGNORECASE)
+    r"almost|roughly|over|under|below|above|[<>≤≥⩽⩾~≈])\s*$|(?:\d|\b(?:" + WORD_NUMBER + r"))\s*(?:%|percent)?\s*(?:-|–|—|to)\s*$", re.IGNORECASE)
 INEXACT_AFTER = re.compile(
-    r"^\s*(?:%|percent|per cent)?\s*(?:or (?:more|greater|higher|less|fewer|lower)\b|and (?:above|over|below)\b|(?:-|–|—|to)\s*\d)",
+    r"^\s*(?:%|percent|per cent)?\s*(?:or (?:more|greater|higher|less|fewer|lower)\b|and (?:above|over|below)\b|(?:-|–|—|to)\s*(?:\d|(?:" + WORD_NUMBER + r")\b))",
     re.IGNORECASE)
 
 SAFETY_PROMPT = """You list safety statements in one paper abstract about a clinical trial or a prospective clinical observational study.
@@ -770,14 +771,38 @@ def event_clause(statement):
     return left, len(text)
 
 
+# Numbers that only describe a grade or a statistic: skipped when locating the participant count for the order check.
+STATISTIC_SPAN = re.compile(
+    r"\bgrades?\s*(?:[≥>]=?\s*)?[0-9]+(?:\s*(?:-|–|to|or|and)\s*[0-9]+)?"
+    r"|\b95%\s*CIs?\b[^;)]*|\b(?:hazard|odds|risk) ratios?\b[^;)]*|\bp\s*[=<>≤≥]\s*[0-9.]+",
+    re.IGNORECASE)
+
+
+def term_places(term: str, text: str) -> list[tuple[int, int]]:
+    """Every place a term is written in the text, whole words only."""
+    return [(m.start(), m.end()) for m in re.finditer(r"\b" + re.escape(term) + r"\b", text, re.IGNORECASE)]
+
+
+def term_outside_longer_terms(term: str, text: str, start: int, longer_terms: list[str]) -> int | None:
+    """The first place of the term at or after start that is not inside a longer sibling term ("hypoglycaemia" in "confirmed hypoglycaemia")."""
+    covered = [place for other in longer_terms for place in term_places(other, text)]
+    for a, b in term_places(term, text):
+        if a >= start and not any(c <= a and b <= d for c, d in covered):
+            return a
+    return None
+
+
 def main_number_position(statement: ModelSafetyStatement) -> int | None:
     """Where the statement's main number (the count, else the percent) is first written in its quote."""
     if statement.negated or statement.quote is None:
         return None
     left, right = event_clause(statement)
+    statistic_spans = [(m.start(), m.end()) for m in STATISTIC_SPAN.finditer(statement.quote.text)]
     for value, position, is_percent in number_tokens(statement.quote.text):
         if not left <= position < right:
             continue
+        if any(a <= position < b for a, b in statistic_spans):
+            continue                                # "Grade 3-4", a confidence interval or a p value is not the participant count
         if statement.count is not None and not is_percent and value == statement.count:
             return position
         if statement.count is None and is_percent and value == statement.percent:
@@ -821,9 +846,16 @@ def check_order(statements: list[ModelSafetyStatement]) -> list[int]:
             if term_position is not None and statement.arm is not None:
                 # "with A were x, y and with B were y, x": look for the event after this group's name, not its first mention
                 arm_start = find_name(statement.arm, quote.text)
-                after_arm = find_name(statement.term, quote.text[arm_start:]) if arm_start is not None else None
-                if after_arm is not None:
-                    term_position = arm_start + after_arm
+                if arm_start is not None:
+                    longer = [other.term for other in statements if other.quote is not None and other.quote.start == quote.start
+                              and other.term and len(other.term) > len(statement.term) and statement.term.lower() in other.term.lower()]
+                    if longer:
+                        after_arm = term_outside_longer_terms(statement.term, quote.text, arm_start, longer)
+                    else:
+                        found_after = find_name(statement.term, quote.text[arm_start:])
+                        after_arm = arm_start + found_after if found_after is not None else None
+                    if after_arm is not None:
+                        term_position = after_arm
             if term_position is not None:
                 key = ("events", quote.start, (statement.arm or "").lower())
                 groups.setdefault(key, []).append((term_position, number_position, index, number))
