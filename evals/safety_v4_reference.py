@@ -79,13 +79,17 @@ def canonical_cause(value):
 CANONICAL = {"grade": canonical_grade, "cause": canonical_cause}
 
 
-SCORING = {"canonical": False}      # False = legacy exact-text scoring (v10-v12 and older); a freeze with scoring_version 2 turns it on
+SCORING = {"canonical": False, "semantic": False}      # False = legacy exact-text scoring (v10-v12 and older); a freeze with scoring_version 2 turns it on
 
 
-def field_correct(gold, predicted, field, canonical=None):
+def field_correct(gold, predicted, field, canonical=None, semantic=None):
     use_canonical = SCORING["canonical"] if canonical is None else canonical
+    use_semantic = SCORING["semantic"] if semantic is None else semantic     # scoring version 3: harmless wording only, see safety_semantic_scoring
     expected = getattr(gold, field)
     alternatives = [expected] + gold.aliases.get(field, [])
+    if use_semantic and field in ("arm", "population"):
+        from evals.safety_semantic_scoring import SEMANTIC_FIELDS
+        return any(SEMANTIC_FIELDS[field](x, getattr(predicted, field)) for x in alternatives)
     convert = CANONICAL.get(field, normalized) if use_canonical else normalized
     return convert(getattr(predicted, field)) in [convert(x) for x in alternatives]
 
@@ -95,7 +99,9 @@ def matches(gold, predicted):
         return False
     if gold.kind == "event" and normalized(predicted.term) not in [
             normalized(gold.term)] + [normalized(t) for t in gold.aliases.get("term", [])]:
-        return False
+        if not (SCORING["semantic"] and any(__import__("evals.safety_semantic_scoring", fromlist=["term_equal"]).term_equal(x, predicted.term)
+                                            for x in [gold.term] + gold.aliases.get("term", []))):
+            return False
     return predicted.count == gold.count if gold.count is not None else predicted.percent == gold.percent
 
 

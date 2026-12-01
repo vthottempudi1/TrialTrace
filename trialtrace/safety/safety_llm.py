@@ -116,6 +116,7 @@ Answer with JSON only, no other text:
       "study": "this_trial when the sentence reports the target trial's own participants; other_study when it reports a different study or a different treatment regimen than the target trial; pooled when numbers are combined across studies; unclear when the abstract does not settle it",
       "detail_level": "total for an aggregate class reported as a whole (a class or category term such as major bleeding, gastrointestinal disorders or serious infections, or a group's all-death or all-serious-event count): total for that class, not for all adverse events; component for a cause-specific death, or for an event the sentence states as a named part of a stated parent (the parent goes in parent); unspecified for a standalone named event, and whenever unsure",
       "parent": "for an event with detail_level component only: the parent class copied exactly from the quote; otherwise null",
+      "parent_evidence": "only when the parent is not in the quote: another sentence of the abstract, copied exactly, that names both the parent and this event and links them with a word such as including, of which or such as; otherwise null",
       "count": the number of participants affected, a whole number, or null,
       "denominator": the number of participants in that group, only if the quote states it, otherwise null,
       "percent": the percent of participants, only if the quote writes it as a percent, without the % sign, otherwise null,
@@ -141,7 +142,7 @@ Rules:
 - Use none_occurred only when the sentence says that NO participant had it ("no deaths occurred", "no patient developed", "no reports of serious adverse events", "no serious adverse events were observed"). "No significant", "no clinically relevant" or "no unexpected" is not none.
 - When a sentence gives a total and the same count split by group ("11 participants died (six in group A and five in group B)"), write one entry for the total with arm null and one entry per group.
 - When a sentence gives an event with explicitly numbered parts and their own denominators (for example symptomatic and asymptomatic hypotension), write the parts with detail_level component and each part's own stated denominator; never add the parts to a total.
-- Fill count only when the sentence clearly says how many participants were affected. If it counts "cases" or episodes and does not say they are people, leave count null and keep the quote.
+- Fill count only when the sentence clearly says how many participants were affected. Deaths identify affected participants: "ten vs three cases" of cardiovascular death are counts of participants who died, so fill count. If a sentence counts non-fatal "cases", events or episodes and does not say they are people, leave count null and keep the quote.
 - study: a printed registry ID does not make a result this trial's if the treatments or design described are different. Use unclear rather than guess.
 - If the abstract has no safety statements, answer with "statements": [].
 
@@ -179,6 +180,7 @@ class ModelSafetyStatement(BaseModel):
     attribution: Literal["target", "other", "pooled", "unresolved"] = "target"   # whose result this is; separate from whether the quote supports it
     attribution_reason: str | None = None
     parent: str | None = None                       # an event with detail_level component: the stated parent class, copied from the quote
+    parent_sentence: int | None = None              # the abstract sentence that states the link to the parent (the quote's own sentence unless the evidence is in another one)
     arm_context: list[dict] = Field(default_factory=list)   # abstract sentences that contain the group wording: evidence for resolving it to a registry group
 
 
@@ -477,14 +479,8 @@ def check_scope_details(statement, entry, abstract):
         detail = "component"
     elif detail == "unspecified" and statement.kind in ("serious", "death") and not statement.term:
         detail = "total"
-    parent = entry.get("parent")
     if detail == "component" and statement.kind == "event":
-        # a part is a part only of a parent the sentence states: no stated parent, no component
-        if isinstance(parent, str) and parent.strip() and find_name(parent.strip(), text) is not None:
-            statement.parent = parent.strip()
-        else:
-            detail = "unspecified"
-            statement.validation_notes.append("A component needs a parent written in the quote; none was found, so the detail level is unspecified.")
+        detail = check_component_parent(statement, entry, abstract, text)
     statement.detail_level = detail
     # Also block loss of an age restriction in older stored model answers.
     age_subset = re.search(r"\b(?:non-)?AYAs?\b|\b(?:older|younger) (?:patients|participants|adults)\b", text, re.IGNORECASE)
@@ -492,6 +488,45 @@ def check_scope_details(statement, entry, abstract):
     statement.evidence_group = hashlib.sha256(
         f"{statement.quote.start}:{statement.quote.end}:{statement.kind}:{statement.quote.text}".encode()).hexdigest()[:16]
     return None
+
+
+LINK_CUES = re.compile(r"\b(?:including|includes|included|of which|of these|such as|comprising|comprised|consisting of|composed of|among)\b|\(", re.IGNORECASE)
+
+
+def explicit_link(text: str, parent: str, term: str | None) -> bool:
+    """True when the sentence links the event to the parent with a word (including, of which, among) or a parenthesis between them.
+
+    Nearness alone is not a link."""
+    parent_at, term_at = find_name(parent, text), find_name(term or "", text) if term else None
+    if parent_at is None or term_at is None:
+        return False
+    start, end = sorted((parent_at, term_at))
+    return LINK_CUES.search(text[start:end]) is not None
+
+
+def check_component_parent(statement: ModelSafetyStatement, entry: dict, abstract: str, text: str) -> str:
+    """Keep detail_level component only when a parent is stated and explicitly linked; otherwise unspecified.
+
+    The parent may come from the quote or from another sentence of the abstract that links both by a cue word.
+    The parent and the sentence that states the link are recorded. Plausibility and nearness are not evidence."""
+    parent = entry.get("parent")
+    parent = parent.strip() if isinstance(parent, str) else ""
+    note = "A component needs a parent written in the quote or in another sentence that links them with a word such as including; none was found, so the detail level is unspecified."
+    if not parent:
+        statement.validation_notes.append(note)
+        return "unspecified"
+    if find_name(parent, text) is not None and explicit_link(text, parent, statement.term):
+        statement.parent, statement.parent_sentence = parent, statement.sentence
+        return "component"
+    evidence = entry.get("parent_evidence")
+    if isinstance(evidence, str) and evidence.strip():
+        found = find_quote(evidence.strip(), abstract)
+        if found is not None and found.start != statement.quote.start:
+            if find_name(parent, found.text) is not None and explicit_link(found.text, parent, statement.term):
+                statement.parent, statement.parent_sentence = parent, sentence_number(abstract, found.start)
+                return "component"
+    statement.validation_notes.append(note)
+    return "unspecified"
 
 
 def sentence_text(abstract: str, number: int) -> str:

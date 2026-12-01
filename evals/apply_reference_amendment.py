@@ -8,6 +8,7 @@ from pathlib import Path
 from trialtrace.safety.safety_baseline import safety_sentence_spans
 
 DATE = "2026-11-30"
+DATES = {"1": "2026-11-30", "2": "2026-11-30", "3": "2026-12-01"}
 
 # (set, case_id, sentence, kind, term or None, arm or None, field, new value, rationale)
 CHANGES = [
@@ -45,7 +46,30 @@ EVIDENCE_ONLY_2 = [
     ("v12", "NCT00097591-17982182", 8, "event", "label unchanged (component): nonfatal and fatal bleeding follow 'including', an explicit parent (life-threatening bleeding)", 8),
     ("v10", "NCT01309386-24906437", 10, "event", "labels unchanged: gastrointestinal adverse events total; constipation and vomiting component (explicit 'including')", 10),
 ]
-AMENDMENTS = {"1": (CHANGES, EVIDENCE_ONLY, "reference-amendment-1"), "2": (CHANGES_2, EVIDENCE_ONLY_2, "reference-amendment-2")}
+
+
+# Amendment 3 (development-reference amendment, owner decisions 2026-12-01): the detail-level contract.
+# total = an aggregate class reported as a whole (for that class only); component = an explicit parent-subset relationship;
+# unspecified = a standalone named event. Two named events joined by "or" establish neither; "most common" alone establishes neither.
+CHANGES_3 = [
+    ("v13", "NCT00688740-23246022", 14, "event", "leukaemia or myelodysplasia", "TAC", "detail_level", "unspecified",
+     "Two named events joined by 'or' establish neither an aggregate-class total nor a parent-subset relationship; the earlier total label was too strong (owner decision). Each combined count stays one statement."),
+    ("v13", "NCT00688740-23246022", 14, "event", "leukaemia or myelodysplasia", "FAC", "detail_level", "unspecified",
+     "Same as the TAC row."),
+    ("v12", "NCT00097591-18757948", 10, "event", "TIMI major hemorrhage", None, "detail_level", "total",
+     "TIMI major hemorrhage is an aggregate class reported as a whole, so total for its own class without the literal word 'total' (owner decision; applies to all four subgroup rows)."),
+    ("v10", "NCT00574249-23178916", 8, "event", "infections", None, "detail_level", "total",
+     "Infections is a class term reported as a whole; 'the most common AEs were' establishes neither detail level nor hierarchy, so the class is total for itself (owner decision)."),
+    ("v12", "NCT00097591-21606391", 5, "event", "serious bleeding", None, "detail_level", "total",
+     "Assistant application of the same rule to an older class-term row the owner did not name individually: 'a serious bleeding event' is the bleeding class reported as a whole, like serious infections. Owner may reverse."),
+]
+EVIDENCE_ONLY_3 = [
+    ("v12", "NCT00097591-17982182", 8, "event", "life-threatening bleeding stays total (amendment 2); 'including' makes nonfatal and fatal bleeding components of life-threatening bleeding, and does not make life-threatening bleeding a component of major bleeding", 8),
+    ("v12", "NCT00251927-22998687", 7, "event", "left unspecified: 'intestinal metaplasia or atrophy' and 'dysplastic or neoplastic lesions' are two named events joined by 'or' (same reasoning as leukaemia or myelodysplasia)", 7),
+    ("v11", "NCT00332189-21646032", 6, "event", "left unspecified (genuine ambiguity, not decided): 'laboratory or physical examination abnormalities requiring medical interventions' with a none statement", 6),
+]
+AMENDMENTS = {"1": (CHANGES, EVIDENCE_ONLY, "reference-amendment-1"), "2": (CHANGES_2, EVIDENCE_ONLY_2, "reference-amendment-2"),
+              "3": (CHANGES_3, EVIDENCE_ONLY_3, "reference-amendment-3")}
 
 
 def sentence(abstract, number):
@@ -70,8 +94,14 @@ def load(version):
 def main(number="1"):
     changes, evidence_only, name = AMENDMENTS[number]
     log, by_set = [], {}
-    for version in ("v10", "v11", "v12"):
+    for version in ("v10", "v11", "v12", "v13"):
         by_set[version] = load(version)
+        for earlier in range(1, int(number)):                       # amendments stack: start from the rows earlier amendments already corrected
+            for path in Path(f"evals/safety_{version}/amended_{earlier}").glob("*/references.jsonl"):
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    if line.strip():
+                        row = json.loads(line)
+                        by_set[version][0][row["case_id"]] = (path.parent.name, row)
     for version, case_id, sent, kind, term, arm, field, new, why in changes:
         records, cases = by_set[version]
         nct, row = records[case_id]
@@ -90,17 +120,22 @@ def main(number="1"):
                     "rationale": note})
     # write amended copies; the original files are not touched
     for version, (records, cases) in by_set.items():
-        touched = {entry["case_id"] for entry in log if entry["set"] == version}
-        for case_id in touched:
+        changed = {entry["case_id"] for entry in log if entry["set"] == version and entry["field"] != "(value unchanged)"}
+        by_nct = {}
+        for case_id in sorted(changed):
             nct, row = records[case_id]
+            by_nct.setdefault(nct, []).append(row)             # one file per trial holds every corrected case of that trial
+        for nct, rows in by_nct.items():
             target = Path(f"evals/safety_{version}/amended_{number}/{nct}")
             target.mkdir(parents=True, exist_ok=True)
-            (target / "references.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+            (target / "references.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + chr(10) for r in rows), encoding="utf-8")
     extra = ("Not amended on purpose: stroke event_scope stays unspecified; ATHENA composite endpoint and LOTUS zeros are scope/representation matters, not label errors; "
              "event detail-level rows wait for rule 2." if number == "1" else
              "Rule 2 applied (owner decision 2026-11-30, with the clarification that detail level is relative to the recorded parent and 'total' does not imply all adverse events). "
-             "Only the life-threatening bleeding rows change; the other disputed rows keep their labels.")
-    record = {"amendment": name, "date": DATE, "note": "Separately versioned corrections to reference labels. Original labels, scores and freezes are unchanged. "
+             "Only the life-threatening bleeding rows change; the other disputed rows keep their labels." if number == "2" else
+             "Amendment 3 (owner decisions 2026-12-01): detail-level contract. Leukaemia or myelodysplasia total to unspecified; older class-term event rows re-adjudicated "
+             "(TIMI major hemorrhage, infections, serious bleeding event: total for their own class). Development reference only; historical labels and scores stay as they were.")
+    record = {"amendment": name, "date": DATES[number], "note": "Separately versioned corrections to reference labels. Original labels, scores and freezes are unchanged. "
               "Rescoring against these is post-hoc adjudicated analysis, not new validation. " + extra,
               "corrections": log}
     Path(f"docs/SAFETY_REFERENCE_AMENDMENT_{number}.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")

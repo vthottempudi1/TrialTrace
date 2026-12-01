@@ -38,9 +38,9 @@ def dedupe(items):
 
 
 def amended_reference(item):
-    """The reference row with the dated amendments applied, if any (amendment 1 then 2). Originals are untouched."""
+    """The reference row with the dated amendments applied, if any (amendments 1, 2, 3 in order; each is made from the original row for the cases it touches). Originals are untouched."""
     row = item["reference"]
-    for number in ("1", "2"):
+    for number in ("1", "2", "3"):
         path = Path(f"evals/safety_{item['set']}/amended_{number}/{item['case']['nct_id']}/references.jsonl")
         if path.exists():
             for line in path.read_text(encoding="utf-8").splitlines():

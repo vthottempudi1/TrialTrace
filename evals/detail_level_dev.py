@@ -11,8 +11,9 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from evals.fewshot_dev import amended_reference
 from evals.run_safety_v7 import load_items
-from evals.safety_v4_reference import FIELDS, field_correct, pair_statements
+from evals.safety_v4_reference import FIELDS, ReferenceCase, field_correct, pair_statements
 from trialtrace.config import Settings
 from trialtrace.llm import call_llm
 from trialtrace.safety.safety_ensemble import reader_settings_for
@@ -53,13 +54,16 @@ def run():
             print(done, flush=True)
 
 
-def tally_set(name, which):
+def tally_set(name, which, amended=False):
     saved_old = json.loads(Path(f"evals/safety_{name}/run/outputs_reader_a.json").read_text(encoding="utf-8"))
     out = {"targets": 0, "predictions": 0, "matches": 0, "fully_correct": 0, "detail_wrong": 0, "field_wrong": Counter(), "event_detail": Counter(),
            "false_total_or_component": 0, "disputed": Counter(), "failures": 0}
     for item in sets_items(name):
         case = item["case"]
-        target = [s for s in item["reference"].statements if s.attribution == "target"]
+        row = item["reference"].model_dump()
+        if amended:
+            row = amended_reference({"set": name, "case": case, "reference": row})
+        target = [s for s in ReferenceCase(**row).statements if s.attribution == "target"]
         out["targets"] += len(target)
         if which == "old":
             predicted = [ModelSafetyStatement(**s) for s in saved_old[case["case_id"]]["reading"]["statements"]]
@@ -91,9 +95,10 @@ def tally_set(name, which):
 def score():
     report = {}
     for name in SETS:
-        report[name] = {"old": tally_set(name, "old"), "new": tally_set(name, "new")}
+        report[name] = {"old": tally_set(name, "old"), "new": tally_set(name, "new"),
+                        "old_amended_refs": tally_set(name, "old", True), "new_amended_refs": tally_set(name, "new", True)}
     for name, both in report.items():
-        for which in ("old", "new"):
+        for which in ("old", "new", "old_amended_refs", "new_amended_refs"):
             r = both[which]
             print(name, which, {k: (dict(v) if isinstance(v, Counter) else v) for k, v in r.items()})
     def plain(value):

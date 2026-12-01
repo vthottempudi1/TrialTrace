@@ -51,3 +51,58 @@ def test_the_prompt_states_the_contract_with_examples_and_counterexamples():
     for words in ("aggregate class reported as a whole", "not for all adverse events", "standalone named event", "never makes an event total or component",
                   "major bleeding", "gastrointestinal disorders", "serious infections", "severe nausea", "headache (4%) and back pain (3%)"):
         assert words in SAFETY_PROMPT
+
+
+TRITON = ("Also greater in the prasugrel group was the rate of life-threatening bleeding (1.4% vs. 0.9%; P=0.01), "
+          "including nonfatal bleeding (1.1% vs. 0.9%; hazard ratio, 1.25; P=0.23) and fatal bleeding (0.4% vs. 0.1%; P=0.002).")
+
+
+def read_in(abstract, quote, *entries):
+    statements = [{"quote": quote, **entry} for entry in entries]
+    return reading_from_answer("1", abstract, json.dumps({"document": "trial_results", "statements": statements}))
+
+
+def test_including_makes_nonfatal_bleeding_a_component_of_life_threatening_bleeding():
+    reading = read(TRITON, {"type": "event", "term": "nonfatal bleeding", "arm": "prasugrel group", "percent": 1.1, "detail_level": "component",
+                            "parent": "life-threatening bleeding"})
+    found = reading.statements[0]
+    assert found.detail_level == "component" and found.parent == "life-threatening bleeding" and found.parent_sentence == 2
+
+
+def test_including_does_not_make_life_threatening_bleeding_a_component_of_major_bleeding():
+    reading = read(TRITON, {"type": "event", "term": "life-threatening bleeding", "arm": "prasugrel group", "percent": 1.4, "detail_level": "component",
+                            "parent": "major bleeding"})
+    assert reading.statements[0].detail_level == "unspecified" and reading.statements[0].parent is None
+
+
+def test_a_parent_in_the_sentence_without_a_linking_word_is_not_enough():
+    quote = "Bleeding occurred in 5% of patients and hematoma in 2% of patients."
+    reading = read(quote, {"type": "event", "term": "hematoma", "percent": 2, "detail_level": "component", "parent": "Bleeding"})
+    assert reading.statements[0].detail_level == "unspecified"
+
+
+def test_a_parent_in_another_sentence_needs_an_explicit_link_and_is_recorded():
+    abstract = "Major bleeding, including intracranial haemorrhage, was assessed. Intracranial haemorrhage occurred in 4 patients."
+    quote = "Intracranial haemorrhage occurred in 4 patients."
+    entry = {"type": "event", "term": "Intracranial haemorrhage", "count": 4, "detail_level": "component", "parent": "Major bleeding",
+             "parent_evidence": "Major bleeding, including intracranial haemorrhage, was assessed."}
+    found = read_in(abstract, quote, entry).statements[0]
+    assert found.detail_level == "component" and found.parent == "Major bleeding" and found.parent_sentence == 1
+    no_cue = abstract.replace("including", "and")
+    weak = dict(entry, parent_evidence="Major bleeding and intracranial haemorrhage, was assessed.")
+    assert read_in(no_cue, quote, weak).statements[0].detail_level == "unspecified"
+    made_up = dict(entry, parent_evidence="Major bleeding, including every haemorrhage, was assessed.")
+    assert read_in(abstract, quote, made_up).statements[0].detail_level == "unspecified"
+    assert read_in(abstract, quote, {k: v for k, v in entry.items() if k != "parent_evidence"}).statements[0].detail_level == "unspecified"
+
+
+def test_deaths_counted_as_cases_are_counts_of_participants():
+    text = "Cardiovascular death was higher in the olmesartan group than the placebo group (ten vs three cases)."
+    reading = read(text, {"type": "death", "arm": "olmesartan group", "count": 10, "cause": "Cardiovascular"},
+                   {"type": "death", "arm": "placebo group", "count": 3, "cause": "Cardiovascular"})
+    assert [(s.arm, s.count) for s in reading.statements] == [("olmesartan group", 10), ("placebo group", 3)]
+
+
+def test_the_prompt_narrows_the_cases_exclusion_to_non_fatal_counts():
+    assert "Deaths identify affected participants" in SAFETY_PROMPT
+    assert "non-fatal" in SAFETY_PROMPT and "parent_evidence" in SAFETY_PROMPT

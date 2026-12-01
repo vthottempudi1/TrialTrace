@@ -64,7 +64,7 @@ def test_a_percent_written_without_its_sign_is_not_accepted_as_a_count():
     assert reading.statements == [] and {r.error_code for r in reading.rejected} == {"count_not_in_quote"}
 
 
-def test_cases_without_a_count_stay_excluded():
+def test_a_statement_with_no_number_at_all_is_rejected():
     text = "Cardiovascular death was higher in the olmesartan group than the placebo group (ten vs three cases)."
     reading = read(text, {"type": "death", "arm": "olmesartan group", "cause": "Cardiovascular"})
     assert reading.statements == [] and {r.error_code for r in reading.rejected} == {"no_number"}
