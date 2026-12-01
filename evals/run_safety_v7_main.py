@@ -12,6 +12,7 @@ import psycopg
 from evals import prepare_safety_v2 as legacy
 from evals import run_safety_v4 as v4
 from evals.prepare_safety_v4 import write_trial
+from evals.safety_v4_reference import SCORING
 from evals.run_safety_v7 import load_items
 from trialtrace.config import Settings
 from trialtrace.parse.pubmed_parser import Paper
@@ -80,7 +81,7 @@ def freeze_v7(folder):
               "strict_target_statements": target_total(data),
               "ensemble": {"version": ENSEMBLE_VERSION, "models": list(MODELS), "judge": JUDGE_MODEL,
                            "primary_policy": "ensemble", "policies_reported": list(POLICIES)},
-              "review": review_record(folder)}
+              "review": review_record(folder), "scoring_version": 2}
     with (folder / "freeze.json").open("x", encoding="utf-8") as out:
         json.dump(record, out, indent=2)
     (folder / "freeze.md").write_text("# Safety v7 freeze\n\n" + record["at"] +
@@ -111,6 +112,8 @@ def variants(parts, merged):
 
 def run_v7(folder):
     v4.verify_freeze(folder)
+    frozen = json.loads((folder / "freeze.json").read_text(encoding="utf-8"))
+    SCORING["canonical"] = frozen.get("scoring_version", 1) >= 2     # older freezes keep the legacy scoring
     data = load_items(folder)
     v4.check_unseen(data)
     settings = Settings()

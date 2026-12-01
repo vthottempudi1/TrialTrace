@@ -49,7 +49,8 @@ INHERITS_SERIOUS = re.compile(
     r"\bserious\b[^.;]*?\b(?:most common(?:ly)?(?: (?:being|were|was))?|including|such as|mainly|notably|namely)\b[^.;]*$",
     re.IGNORECASE)
 ESTIMATE_WORDS = re.compile(r"kaplan[\u2010-\u2015 -]?meier|cumulative (?:incidence|probabilit(?:y|ies))|(?:estimated|actuarial) (?:incidence|risk|probability)|survival (?:estimate|probability)", re.IGNORECASE)
-TIME_HORIZON = re.compile(r"\b(?:risk|incidence|rate|probability|mortality)\b[^.;]{0,80}\bat\s+\d+(?:\.\d+)?[- ](?:days?|weeks?|months?|years?)", re.IGNORECASE)
+TIME_RISK = re.compile(r"\b(?:risk|cumulative incidence)\b[^.;]{0,80}\bat\s+\d+(?:\.\d+)?[- ](?:days?|weeks?|months?|years?)", re.IGNORECASE)
+SAME_RISK = re.compile(r"\b(?:this|that|the same)\b[^.;]{0,25}\brisk\b", re.IGNORECASE)
 PERCENT_TOLERANCE = 1.0                     # count / denominator may differ from the written percent by rounding
 
 NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
@@ -401,6 +402,7 @@ def check_statement(entry, abstract: str) -> ModelSafetyStatement:
         check_written_numbers,
         check_none_occurred,
         check_number_consistency,
+        check_population_sentence,
     )
     for check in checks:
         error_code = check(statement, entry, abstract)
@@ -432,9 +434,7 @@ def check_scope_details(statement, entry, abstract):
     if population is not None:
         if not isinstance(population, str) or not population.strip() or not written_in(population, abstract):
             return "population_not_in_abstract"
-        if written_in(population.strip(), statement.quote.text):
-            statement.population = population.strip()
-        # a subgroup named only in another sentence is not part of this statement; the scope flag below keeps it cautious
+        statement.population = population.strip()
     scope = entry.get("event_scope", "unspecified")
     detail = entry.get("detail_level", "unspecified")
     if scope not in ("unspecified", "serious", "non_serious", "all") or detail not in ("total", "component", "unspecified"):
@@ -475,6 +475,54 @@ def check_scope_details(statement, entry, abstract):
     return None
 
 
+def sentence_text(abstract: str, number: int) -> str:
+    """The text of sentence number `number` (1 = first)."""
+    spans = safety_sentence_spans(abstract)
+    if not 1 <= number <= len(spans):
+        return ""
+    start, end = spans[number - 1]
+    return abstract[start:end]
+
+
+def outcome_words(statement: ModelSafetyStatement) -> list[str]:
+    """Words that name the outcome of a statement ("death" -> death, mortality)."""
+    if statement.kind == "death":
+        return ["death", "deaths", "mortality", "died"]
+    return [word for word in re.findall(r"[a-z]{4,}", (statement.term or "").lower())]
+
+
+def time_bound_risk_supports(statement: ModelSafetyStatement, abstract: str) -> bool:
+    """A time-to-event claim needs a time-bound RISK phrase about the same outcome: in its own sentence, or in the
+    sentence before when this one continues it ("This higher risk was present ... 3.2%"). A time frame alone, or a
+    risk phrase about another outcome, does not count."""
+    words = outcome_words(statement)
+    if not words:
+        return False
+    own = sentence_text(abstract, statement.sentence)
+    previous = sentence_text(abstract, statement.sentence - 1)
+    candidates = [own]
+    if SAME_RISK.search(own):
+        candidates.append(previous)
+    for text in candidates:
+        for match in TIME_RISK.finditer(text):
+            if any(re.search(r"\b" + re.escape(word) + r"\b", match.group(0), re.IGNORECASE) for word in words):
+                return True
+    return False
+
+
+def check_population_sentence(statement, entry, abstract):
+    """Rule 10: a population stays on a statement only when the sentence holding its main number states it.
+    Otherwise it is dropped; population_scope_unverified stays true, so the statement is never compared as a whole-trial result."""
+    if statement.population is None:
+        return None
+    position = main_number_position(statement)
+    where = statement.quote.start + (position if position is not None else 0)
+    sentence = sentence_text(abstract, sentence_number(abstract, where))
+    if not written_in(statement.population, sentence):
+        statement.population = None
+    return None
+
+
 def check_measure(statement: ModelSafetyStatement, entry: dict, abstract: str) -> str | None:
     """Preserve reported estimates, but never compare them as raw proportions."""
     measure = entry.get("measure", "participant_proportion")
@@ -482,9 +530,7 @@ def check_measure(statement: ModelSafetyStatement, entry: dict, abstract: str) -
         return "bad_measure"
     explicit_estimate = bool(ESTIMATE_WORDS.search(statement.quote.text))
     if not explicit_estimate and measure == "time_to_event":
-        # a time-bound risk may be named in the sentence before ("risk of death at 6 months ... including type 4a, 3.2%")
-        start = max(0, statement.quote.start - 300)
-        explicit_estimate = bool(TIME_HORIZON.search(abstract[start:statement.quote.end]))
+        explicit_estimate = time_bound_risk_supports(statement, abstract)
     if measure == "time_to_event" and not explicit_estimate:
         return "estimate_not_supported"
     statement.measure = "time_to_event" if explicit_estimate else measure

@@ -9,7 +9,7 @@ DIFFERENCES = {"safety_number_differs", "safety_in_paper_not_registry"}
 def score(items, outputs):
     counts = dict.fromkeys(("cases", "target_labels", "accepted_target_predictions", "target_matches",
         "source_labels", "raw_source_predictions", "supported_source_predictions", "source_inventory_matches",
-        "all_fields_correct", "exact_report_category", "false_consistent", "consistent_predictions",
+        "all_fields_correct", "all_fields_correct_exact_text", "exact_report_category", "false_consistent", "consistent_predictions",
         "verified_comparisons", "differences", "differences_discovered_and_routed", "difference_statements_in_flagged_cases",
         "empty_target_cases", "empty_target_confident_empty", "empty_target_cases_with_predictions",
         "reading_failures", "rejected_statements", "helper_proposals", "helper_correct", "helper_window_claims",
@@ -61,6 +61,7 @@ def score(items, outputs):
             applicable = [f for f in FIELDS if f != "event_scope" or gold.kind == "event"]
             right = [field_correct(gold, accepted[si], f) for f in applicable]
             counts["all_fields_correct"] += all(right)
+            counts["all_fields_correct_exact_text"] += all(field_correct(gold, accepted[si], f, canonical=False) for f in applicable)
             for f, correct in zip(applicable, right):
                 fields[f]["correct"] += correct
                 fields[f]["total"] += 1

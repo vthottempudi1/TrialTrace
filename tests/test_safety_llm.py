@@ -418,18 +418,48 @@ def test_a_serious_event_with_a_space_separated_denominator_is_kept(settings):
     assert [s.count for s in reading.statements] == [534] and reading.rejected == []
 
 
-def test_a_time_bound_risk_named_in_the_sentence_before_is_a_supported_estimate(settings):
+def test_a_time_bound_risk_about_the_same_outcome_in_the_sentence_before_supports_a_continuation(settings):
     abstract = ("Patients with an MI had a higher risk of cardiovascular death at 6 months (6.5% versus 1.3%). "
-                "This was present in type 4a (3.2%).")
-    reading, _ = run(answer(statement("death", "This was present in type 4a (3.2%).", percent=3.2, measure="time_to_event")),
+                "This higher risk was present in type 4a (3.2%).")
+    reading, _ = run(answer(statement("death", "This higher risk was present in type 4a (3.2%).", percent=3.2, measure="time_to_event")),
                      settings, abstract)
     assert reading.rejected == [] and reading.statements[0].measure == "time_to_event"
 
 
-def test_a_time_to_event_claim_with_no_time_bound_risk_is_still_rejected(settings):
-    reading, _ = run(answer(statement("death", "Deaths were 3.2% in the drug group.", percent=3.2, arm="drug group",
-                                      measure="time_to_event")), settings, "Intro. Deaths were 3.2% in the drug group.")
+def test_a_risk_phrase_about_another_outcome_does_not_support_an_estimate(settings):
+    abstract = "The risk of death at 6 months was evaluated. Hypertension affected 3.2% of patients."
+    reading, _ = run(answer(statement("event", "Hypertension affected 3.2% of patients.", term="Hypertension", percent=3.2,
+                                      measure="time_to_event")), settings, abstract)
     assert reading.statements == [] and reading.rejected[0].error_code == "estimate_not_supported"
+
+
+def test_a_raw_proportion_at_a_fixed_follow_up_is_not_an_estimate(settings):
+    abstract = "Deaths occurred in 5% of patients at 6 months."
+    reading, _ = run(answer(statement("death", abstract, percent=5, measure="time_to_event")), settings, abstract)
+    assert reading.statements == [] and reading.rejected[0].error_code == "estimate_not_supported"
+
+
+def test_a_continuation_does_not_borrow_a_risk_from_an_unrelated_earlier_sentence(settings):
+    abstract = "The risk of stroke at 6 months was 2%. Patients were older. Deaths occurred in 3.2% of patients."
+    reading, _ = run(answer(statement("death", "Deaths occurred in 3.2% of patients.", percent=3.2, measure="time_to_event")),
+                     settings, abstract)
+    assert reading.statements == []
+
+
+def test_a_population_stated_in_the_numbered_sentence_is_kept_even_when_the_quote_is_shorter(settings):
+    abstract = "Among patients with diabetes, 6 deaths occurred in the drug group."
+    reading, _ = run(answer(statement("death", "6 deaths occurred in the drug group.", arm="drug group", count=6,
+                                      population="patients with diabetes")), settings, abstract)
+    assert reading.statements[0].population == "patients with diabetes"
+
+
+def test_a_population_from_an_earlier_sentence_is_dropped_even_inside_a_two_sentence_quote(settings):
+    abstract = "Among patients with diabetes we saw other things. 6 deaths occurred in the drug group."
+    quote = "Among patients with diabetes we saw other things. 6 deaths occurred in the drug group."
+    reading, _ = run(answer(statement("death", quote, arm="drug group", count=6, population="patients with diabetes")),
+                     settings, abstract)
+    found = reading.statements[0]
+    assert found.population is None and found.population_scope_unverified is True
 
 
 def test_a_population_named_only_in_another_sentence_is_not_kept_on_the_statement(settings):

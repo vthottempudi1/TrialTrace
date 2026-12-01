@@ -57,12 +57,14 @@ def normalized(value):
 
 
 def canonical_grade(value):
-    """Same grade threshold, different wording: "grade >= 3", "grade 3 or higher", "3 or higher" -> "ge3". Other grades stay different."""
+    """Same grade threshold in different words: "grade >= 3", "grade 3 or higher", "3 or higher" -> "ge3".
+    Only a COMPLETE simple expression is converted; anything with another qualifier (a range, a negation,
+    "and <=4", several expressions) is kept as written, so different meanings are never merged."""
     text = normalized(value)
     if not isinstance(text, str):
         return text
-    text = re.sub(r"\bgrades?\b", "", text).replace("\u2265", ">=").replace("\u2a7e", ">=")
-    found = re.search(r">=\s*(\d)", text) or re.search(r"\b(\d)\s*(?:or higher|or more|or greater|and above|and higher|\+)", text)
+    text = re.sub(r"^grades?\s+", "", text.replace("≥", ">=").replace("⩾", ">=").strip())
+    found = re.fullmatch(r">=\s*(\d)", text) or re.fullmatch(r"(\d)\s*(?:or higher|or more|or greater|and above|and higher|\+)", text)
     return "ge" + found.group(1) if found else " ".join(text.split())
 
 
@@ -77,10 +79,14 @@ def canonical_cause(value):
 CANONICAL = {"grade": canonical_grade, "cause": canonical_cause}
 
 
-def field_correct(gold, predicted, field):
+SCORING = {"canonical": False}      # False = legacy exact-text scoring (v10-v12 and older); a freeze with scoring_version 2 turns it on
+
+
+def field_correct(gold, predicted, field, canonical=None):
+    use_canonical = SCORING["canonical"] if canonical is None else canonical
     expected = getattr(gold, field)
     alternatives = [expected] + gold.aliases.get(field, [])
-    convert = CANONICAL.get(field, normalized)
+    convert = CANONICAL.get(field, normalized) if use_canonical else normalized
     return convert(getattr(predicted, field)) in [convert(x) for x in alternatives]
 
 
