@@ -34,7 +34,8 @@ from pydantic import BaseModel, Field
 from trialtrace.compare.abstract_baseline import TextQuote
 from trialtrace.safety.safety_arm import claim_binds_to_group, resolve_arm
 from trialtrace.safety.safety_baseline import EVENT_TERMS
-from trialtrace.safety.safety_llm import ModelSafetyStatement
+from trialtrace.safety.safety_event import resolve_event
+from trialtrace.safety.safety_llm import ModelSafetyStatement, number_tokens
 from trialtrace.contracts import SafetyArm, SafetyEvent, SafetyExtraction
 from trialtrace.safety.safety_parser import safety_path
 
@@ -62,6 +63,7 @@ class SafetyComparison(BaseModel):
     sentence: int | None = None
     quote: TextQuote | None = None
     note: str = WINDOW_NOTE
+    event_resolution: dict | None = None    # how the abstract's event name was resolved to registry rows: restrictions kept, basis, closest rejected candidates
     arm_resolution: dict | None = None      # how the abstract's group wording was resolved to a registry group, with the evidence sentences
 
 
@@ -117,6 +119,19 @@ def find_event_rows(term: str, events: list[SafetyEvent]) -> list[SafetyEvent]:
     for event in events:
         if event.term is not None and " ".join(name_words(event.term)) in names:
             rows.append(event)
+    return rows
+
+
+def resolve_event_rows(statement: ModelSafetyStatement, safety: SafetyExtraction, result: SafetyComparison) -> list[SafetyEvent]:
+    """The registry rows the abstract's event name resolves to; the source wording, the restrictions found and the basis are recorded."""
+    quote = statement.quote.text if statement.quote else None
+    positions = []
+    if quote:
+        for value, position, is_percent in number_tokens(quote):
+            if (statement.count is not None and not is_percent and value == statement.count) or (statement.percent is not None and is_percent and value == statement.percent):
+                positions.append(position)
+    resolution, rows = resolve_event(statement.term, quote, positions, safety.events)
+    result.event_resolution = resolution.model_dump()
     return rows
 
 
@@ -253,10 +268,10 @@ def read_registry_numbers(statement: ModelSafetyStatement, safety: SafetyExtract
         affected_path = safety_path("eventGroups", arm.position, "seriousNumAffected")
         at_risk_path = safety_path("eventGroups", arm.position, "seriousNumAtRisk")
     else:
-        rows = find_event_rows(statement.term or "", safety.events)
+        rows = resolve_event_rows(statement, safety, result)
         if len(rows) == 0:
             result.reason_code = "event_name_unresolved"
-            result.reason = f'No registry event is named "{statement.term}". The registry may use another word for it.'
+            result.reason = f'The event "{statement.term}" could not be resolved to a registry event: {result.event_resolution["reason"]}.'
             return False
         if statement.event_scope in ("serious", "non_serious"):
             wanted = "serious" if statement.event_scope == "serious" else "other"
