@@ -402,3 +402,39 @@ def test_safety_timeout_is_longer_without_changing_other_model_calls():
     assert settings.llm_timeout_seconds == 60.0
     assert with_safety_timeout(settings).llm_timeout_seconds == 240.0
     assert settings.llm_timeout_seconds == 60.0
+
+
+# --- v12 fixes: space thousands separator, time-bound risk, population in the sentence ---
+
+def test_a_denominator_written_with_a_space_for_thousands_is_one_number():
+    values = [value for value, position, is_percent in number_tokens("From the 13 420 patients, 534 (4.0%) had one.")]
+    assert 13420.0 in values and 534.0 in values and 420.0 not in values
+
+
+def test_a_serious_event_with_a_space_separated_denominator_is_kept(settings):
+    text = "From the 13 420 patients included, 534 (4.0%) experienced a serious bleeding event."
+    reading, _ = run(answer(statement("event", text, term="serious bleeding event", count=534, denominator=13420, percent=4.0)),
+                     settings, "Intro. " + text)
+    assert [s.count for s in reading.statements] == [534] and reading.rejected == []
+
+
+def test_a_time_bound_risk_named_in_the_sentence_before_is_a_supported_estimate(settings):
+    abstract = ("Patients with an MI had a higher risk of cardiovascular death at 6 months (6.5% versus 1.3%). "
+                "This was present in type 4a (3.2%).")
+    reading, _ = run(answer(statement("death", "This was present in type 4a (3.2%).", percent=3.2, measure="time_to_event")),
+                     settings, abstract)
+    assert reading.rejected == [] and reading.statements[0].measure == "time_to_event"
+
+
+def test_a_time_to_event_claim_with_no_time_bound_risk_is_still_rejected(settings):
+    reading, _ = run(answer(statement("death", "Deaths were 3.2% in the drug group.", percent=3.2, arm="drug group",
+                                      measure="time_to_event")), settings, "Intro. Deaths were 3.2% in the drug group.")
+    assert reading.statements == [] and reading.rejected[0].error_code == "estimate_not_supported"
+
+
+def test_a_population_named_only_in_another_sentence_is_not_kept_on_the_statement(settings):
+    abstract = "We studied patients in the French centers. There were 6 deaths in the drug group."
+    reading, _ = run(answer(statement("death", "There were 6 deaths in the drug group.", arm="drug group", count=6,
+                                      population="patients in the French centers")), settings, abstract)
+    found = reading.statements[0]
+    assert found.population is None and found.population_scope_unverified is True

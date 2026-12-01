@@ -1,4 +1,5 @@
 """Independent reference format and deterministic one-to-one matching for v4."""
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -55,10 +56,32 @@ def normalized(value):
     return " ".join(value.casefold().split()) if isinstance(value, str) else value
 
 
+def canonical_grade(value):
+    """Same grade threshold, different wording: "grade >= 3", "grade 3 or higher", "3 or higher" -> "ge3". Other grades stay different."""
+    text = normalized(value)
+    if not isinstance(text, str):
+        return text
+    text = re.sub(r"\bgrades?\b", "", text).replace("\u2265", ">=").replace("\u2a7e", ">=")
+    found = re.search(r">=\s*(\d)", text) or re.search(r"\b(\d)\s*(?:or higher|or more|or greater|and above|and higher|\+)", text)
+    return "ge" + found.group(1) if found else " ".join(text.split())
+
+
+def canonical_cause(value):
+    """Same cause, different wording: "cardiovascular causes" -> "cardiovascular". Different causes stay different."""
+    text = normalized(value)
+    if not isinstance(text, str):
+        return text
+    return re.sub(r"\s+(?:causes?|deaths?|mortality)$", "", text)
+
+
+CANONICAL = {"grade": canonical_grade, "cause": canonical_cause}
+
+
 def field_correct(gold, predicted, field):
     expected = getattr(gold, field)
     alternatives = [expected] + gold.aliases.get(field, [])
-    return normalized(getattr(predicted, field)) in [normalized(x) for x in alternatives]
+    convert = CANONICAL.get(field, normalized)
+    return convert(getattr(predicted, field)) in [convert(x) for x in alternatives]
 
 
 def matches(gold, predicted):

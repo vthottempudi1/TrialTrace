@@ -49,6 +49,7 @@ INHERITS_SERIOUS = re.compile(
     r"\bserious\b[^.;]*?\b(?:most common(?:ly)?(?: (?:being|were|was))?|including|such as|mainly|notably|namely)\b[^.;]*$",
     re.IGNORECASE)
 ESTIMATE_WORDS = re.compile(r"kaplan[\u2010-\u2015 -]?meier|cumulative (?:incidence|probabilit(?:y|ies))|(?:estimated|actuarial) (?:incidence|risk|probability)|survival (?:estimate|probability)", re.IGNORECASE)
+TIME_HORIZON = re.compile(r"\b(?:risk|incidence|rate|probability|mortality)\b[^.;]{0,80}\bat\s+\d+(?:\.\d+)?[- ](?:days?|weeks?|months?|years?)", re.IGNORECASE)
 PERCENT_TOLERANCE = 1.0                     # count / denominator may differ from the written percent by rounding
 
 NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
@@ -56,7 +57,7 @@ NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "
 TENS_WORDS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 UNIT_WORDS = NUMBER_WORDS[1:10]                             # one .. nine
 TENS_AND_UNITS = r"(?:" + "|".join(TENS_WORDS) + r")(?:[- ](?:" + "|".join(UNIT_WORDS) + r"))?"
-NUMBER_TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?|\b(?:" + TENS_AND_UNITS + "|" + "|".join(NUMBER_WORDS) + r")\b", re.IGNORECASE)
+NUMBER_TOKEN = re.compile(r"\d{1,3}(?:,\d{3})+|\d{1,3}(?:[   ]\d{3})+(?![\d.,]?\d)|\d+(?:\.\d+)?|\b(?:" + TENS_AND_UNITS + "|" + "|".join(NUMBER_WORDS) + r")\b", re.IGNORECASE)
 PERCENT_SIGN = re.compile(r"\s?(?:%|percent\b|per cent\b)", re.IGNORECASE)
 LIST_GAP = re.compile(r"\s*(?:,|and|,\s*and|or|vs\.?|versus|to|-|–)\s*", re.IGNORECASE)   # between "12" and "15%" in "12 and 15%"
 ABSENCE_WORDS = {"no", "none", "zero", "without", "not", "never", "neither", "nor"}
@@ -228,7 +229,7 @@ def number_tokens(text: str) -> list[tuple[float, int, bool]]:
             parts = re.split(r"[- ]", word)              # "twenty-three" -> 20 + 3
             value = float(TENS_WORDS[parts[0]] + (NUMBER_WORDS.index(parts[1]) if len(parts) > 1 else 0))
         else:
-            value = float(word.replace(",", ""))
+            value = float(re.sub(r"[,   ]", "", word))
         found.append([value, match.start(), match.end(), PERCENT_SIGN.match(text, match.end()) is not None])
     for index in range(len(found) - 2, -1, -1):                 # right to left: a list passes its % back
         gap = text[found[index][2]:found[index + 1][1]]
@@ -431,7 +432,9 @@ def check_scope_details(statement, entry, abstract):
     if population is not None:
         if not isinstance(population, str) or not population.strip() or not written_in(population, abstract):
             return "population_not_in_abstract"
-        statement.population = population.strip()
+        if written_in(population.strip(), statement.quote.text):
+            statement.population = population.strip()
+        # a subgroup named only in another sentence is not part of this statement; the scope flag below keeps it cautious
     scope = entry.get("event_scope", "unspecified")
     detail = entry.get("detail_level", "unspecified")
     if scope not in ("unspecified", "serious", "non_serious", "all") or detail not in ("total", "component", "unspecified"):
@@ -478,6 +481,10 @@ def check_measure(statement: ModelSafetyStatement, entry: dict, abstract: str) -
     if measure not in ("participant_proportion", "time_to_event"):
         return "bad_measure"
     explicit_estimate = bool(ESTIMATE_WORDS.search(statement.quote.text))
+    if not explicit_estimate and measure == "time_to_event":
+        # a time-bound risk may be named in the sentence before ("risk of death at 6 months ... including type 4a, 3.2%")
+        start = max(0, statement.quote.start - 300)
+        explicit_estimate = bool(TIME_HORIZON.search(abstract[start:statement.quote.end]))
     if measure == "time_to_event" and not explicit_estimate:
         return "estimate_not_supported"
     statement.measure = "time_to_event" if explicit_estimate else measure
