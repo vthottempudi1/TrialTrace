@@ -20,6 +20,7 @@ from trialtrace.review.review import VERDICT_WORDS, needs_review, review_priorit
 NCT = "NCT04644237"
 HASH = "a" * 64
 PAPER_HASH = "b" * 64
+QUOTE = "Through 52 weeks, a sentence."          # these tests are about the roll-up, so the sentence states the registry window
 
 
 def registry():
@@ -32,14 +33,14 @@ def registry():
         ))
     nausea = SafetyEvent(nct_id=NCT, content_hash=HASH, kind="other", position=0, term="Nausea",
                          counts=[SafetyEventCount(group_id="EG000", affected=30, at_risk=101)])
-    return SafetyExtraction(status="ok", frequency_threshold=5.0, arms=arms, events=[nausea])
+    return SafetyExtraction(status="ok", frequency_threshold=5.0, time_frame="52 weeks", arms=arms, events=[nausea])
 
 
 def model_row(kind="serious", arm="Drug X", affected=None, denominator=None, start=0, **fields):
     row = {
         "kind": kind, "term": None, "arm": arm, "arm_in_quote": True, "affected": affected, "denominator": denominator,
         "percent": None, "grade": None, "treatment_related": False, "cause": None, "all_cause": False, "negated": False,
-        "sentence": 3, "quote_text": "a sentence", "quote_start": start, "quote_end": start + 10, "rejected_code": None,
+        "sentence": 3, "quote_text": QUOTE, "quote_start": start, "quote_end": start + len(QUOTE), "rejected_code": None,
     }
     row.update(fields)
     return row
@@ -89,7 +90,7 @@ def test_one_finding_per_quantity_with_evidence():
     assert len(found) == 3
 
     serious = found["safety_summary:serious"]
-    assert f"{NCT}:{PAPER_HASH[:12]}:pmid111:abstract[0:10]" in serious.evidence_ids                # the quote
+    assert f"{NCT}:{PAPER_HASH[:12]}:pmid111:abstract[0:29]" in serious.evidence_ids                # the quote
     assert f"{NCT}:{HASH[:12]}:resultsSection.adverseEventsModule.eventGroups.0.seriousNumAffected" in serious.evidence_ids
     assert serious.evidence_completeness == "complete"
     assert serious.source_run_id == "safety-test"

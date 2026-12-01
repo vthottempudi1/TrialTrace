@@ -257,7 +257,7 @@ def suggest_packet(packet: dict, settings, client=None) -> dict:
 
 def comparison_for_report(statement, safety) -> SafetyComparison:
     """Keep uncertain populations/windows in review, even when arithmetic matches."""
-    result = compare_statement(statement, safety)
+    result = compare_statement(statement, safety, window_verified=True)      # windows are always flagged for review below, so the window gate does not pre-empt this wording
     if result.category in ("safety_consistent", "safety_number_differs"):
         result.category = "safety_unclear"
         result.reason_code = "comparability_unverified"
@@ -334,7 +334,7 @@ def apply_review(context: dict, packet: dict, review: dict) -> SafetyComparison:
     if proposal.event.candidate_id:
         changes["term"] = lookup[proposal.event.candidate_id]["title"]
     result = compare_statement(statement.model_copy(update=changes), safety,
-                               population_verified=review["population"] == "same")
+                               population_verified=review["population"] == "same", window_verified=True)      # the window review is applied just below
     result.paper_arm, result.term = statement.arm, statement.term
     result.note = f"Match reviewed by {review['reviewer']}: {review['reason']}."
     # A verified scope mismatch stops comparison even if a name is still unresolved.

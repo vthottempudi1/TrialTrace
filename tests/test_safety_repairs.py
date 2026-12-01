@@ -111,7 +111,7 @@ def test_model_cannot_self_approve_a_subgroup_population():
     assert compare_statement(found, registry()).reason_code == "population_subset_unverified"
     # Only an explicit caller verification (used by the human-approved path)
     # can clear the population gate; it never erases the original evidence.
-    assert compare_statement(found, registry(), population_verified=True).category == "safety_consistent"
+    assert compare_statement(found, registry(), population_verified=True, window_verified=True).category == "safety_consistent"
     assert found.population == "AYAs"
 
 
@@ -223,7 +223,7 @@ def test_explicit_seriousness_can_compare_one_stratum_without_adding_rows():
     safety.events = [SafetyEvent(nct_id=NCT, content_hash="a" * 64, kind=kind, position=0,
         term="neutropenia", counts=[SafetyEventCount(group_id="EG0", affected=count, at_risk=100)])
         for kind, count in (("serious", 2), ("other", 20))]
-    result = compare_statement(found, safety)
+    result = compare_statement(found, safety, window_verified=True)         # this test is about seriousness, not the window
     assert result.category == "safety_consistent" and result.registry_affected == 2
     assert found.count == 2
 

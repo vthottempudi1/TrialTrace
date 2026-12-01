@@ -20,7 +20,7 @@ from pathlib import Path
 
 FOLDER = Path("evals/safety_v14")
 SEED_ORDER, SEED_SECOND_LABELLER = 20261201, 20261202
-SIZES = {"representative_B": 60, "enriched_A": 40, "challenge_C": 20, "synthetic": 20}
+SIZES = {"representative_B": 60, "enriched_A": 40, "challenge_C": 20, "synthetic": 22}
 REGISTRY_FILTER = "AREA[HasResults]true AND AREA[Phase]PHASE3 AND AREA[StudyFirstPostDate]RANGE[MIN,2023-12-31]"
 AIMS = {"recall_min": 0.90, "precision_min": 0.85, "joint_min": 0.75, "designation": "exploratory; no claim of validation or clinical readiness"}
 
@@ -39,6 +39,11 @@ IGNORED_INPUTS = [
     "docs/SAFETY_REFERENCE_AMENDMENT_1.json", "docs/SAFETY_REFERENCE_AMENDMENT_2.json", "docs/SAFETY_REFERENCE_AMENDMENT_3.json",
     "evals/safety_v14/synthetic_cases.json",
 ]
+DEVELOPMENT_RUNS = {
+    "synthetic_run_candidate1": "first synthetic run, before the window gate (commit b435b0c); S20 verified wrongly (known limit); S07 and S12 extraction failures",
+    "synthetic_replay_window": "the saved candidate-1 answers re-checked by the window gate with the ORIGINAL cases, no model call: valid cases without a stated window now abstain (coverage reduced)",
+    "synthetic_run_candidate2": "second run with the window gate and revised cases (22); the system frozen here; S05, S07 and S08 extraction failures",
+}
 PACKAGES = ["pydantic", "httpx", "psycopg", "openai", "pytest", "pydantic-settings"]
 
 
@@ -69,6 +74,28 @@ def snapshot(files, target):
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(Path(name).read_bytes())
         os.chmod(destination, stat.S_IREAD)
+
+
+def folder_hash(folder):
+    digest = hashlib.sha256()
+    for path in sorted(Path(folder).glob("*.json")):
+        digest.update(path.name.encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def development_evidence(settings):
+    """The synthetic runs that informed this candidate: development evidence, not validation. Their folders are hashed and linked."""
+    runs = {}
+    for name, note in DEVELOPMENT_RUNS.items():
+        folder = FOLDER / name
+        if not folder.exists():
+            raise SystemExit("missing development run: " + str(folder))
+        runs[name] = {"note": note, "files": len(list(folder.glob("S*.json"))), "sha256": folder_hash(folder)}
+    return {"status": "development evidence that informed this candidate; not validation", "runs": runs,
+            "reader_model": settings.paper_reader_model, "reader_temperature": settings.paper_reader_temperature,
+            "first_run_code_commit": "b435b0c", "inputs": {"synthetic_cases_sha256": sha("evals/safety_v14/synthetic_cases.json")},
+            "extraction_failures": "recorded as extraction failures; their cause is uncertain from these runs (the reader returned no statements for one-sentence fictional abstracts, "
+                                   "different cases in different runs); eventual abstention does not make the extraction correct"}
 
 
 def executed_code_problems():
@@ -117,7 +144,7 @@ def freeze_system():
         "tracked_code": {name: sha(name) for name in sorted(set(TRACKED_CODE) | set(loaded))}, "loaded_repository_modules": loaded, "ignored_inputs": {name: sha(name) for name in IGNORED_INPUTS},
         "seeds": {"candidate_order": SEED_ORDER, "second_labeller_sample": SEED_SECOND_LABELLER}, "sizes": SIZES, "registry_filter": REGISTRY_FILTER,
         "aims": AIMS, "safety_tests": tests.stdout.strip().splitlines()[-1] if tests.stdout.strip() else "no output",
-        "snapshot": "evals/safety_v14/system_snapshot (read-only copies of every hashed file)",
+        "development_evidence": development_evidence(settings), "snapshot": "evals/safety_v14/system_snapshot (read-only copies of every hashed file)",
         "external_timestamp": "none; a local commit is not an external timestamp",
     }
     snapshot(sorted(set(TRACKED_CODE) | set(loaded)) + IGNORED_INPUTS, FOLDER / "system_snapshot")

@@ -16,6 +16,7 @@ from trialtrace.contracts import SafetyArm, SafetyEvent, SafetyEventCount, Safet
 from trialtrace.parse.pubmed_parser import Paper
 from trialtrace.safety.safety_compare import compare_statement
 from trialtrace.safety.safety_identity import check_reading_identity
+from trialtrace.safety.safety_llm import reading_from_answer
 
 FOLDER = Path("evals/safety_v14")
 CASES = FOLDER / "synthetic_cases.json"
@@ -134,12 +135,30 @@ def summarize(rows):
             "note": "regression checks, 2 per type; not performance estimates; reported apart from real abstracts"}
 
 
-def main(read=real_reader):
+def replay_reader(folder):
+    """No model call: the raw answers saved by an earlier run are read again (and checked again by today's code)."""
+    saved = {}
+    for index, case in enumerate(json.loads(CASES.read_text(encoding="utf-8"))["cases"], start=1):
+        path = Path(folder) / f"{case['id']}.json"
+        if path.exists():
+            saved[nct_of(index)] = json.loads(path.read_text(encoding="utf-8")).get("raw_answer")
+
+    def read(given):
+        from trialtrace.safety.safety_llm import ModelSafetyReading
+        raw = saved.get(given["nct_id"])
+        if raw is None:
+            return ModelSafetyReading(pmid=given["paper"].pmid, status="failed", error_code="no_saved_answer")
+        return reading_from_answer(given["paper"].pmid, given["paper"].abstract, raw, target_nct_id=given["nct_id"])
+    return read
+
+
+def main(read=real_reader, out=None):
+    out = Path(out) if out else OUT
     cases = json.loads(CASES.read_text(encoding="utf-8"))["cases"]
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     rows = []
     for index, case in enumerate(cases, start=1):
-        path = OUT / f"{case['id']}.json"
+        path = out / f"{case['id']}.json"
         if path.exists():                                   # resumable: a saved result is never recomputed or replaced
             rows.append(json.loads(path.read_text(encoding="utf-8")))
             continue
@@ -147,9 +166,14 @@ def main(read=real_reader):
         path.write_text(json.dumps(row, indent=1), encoding="utf-8")
         rows.append(row)
     summary = summarize(rows)
-    (OUT / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
     print(json.dumps(summary["counts"]), "outside expected product:", summary["outside_expected_product"])
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", help="folder for the results (default evals/safety_v14/synthetic_run)")
+    parser.add_argument("--replay", help="re-check the saved raw answers of an earlier run folder with today's code; no model call")
+    arguments = parser.parse_args()
+    main(replay_reader(arguments.replay) if arguments.replay else real_reader, arguments.out)

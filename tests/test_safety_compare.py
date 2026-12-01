@@ -11,6 +11,7 @@ from trialtrace.safety.safety_compare import (
     compare_statement, compare_statements, event_spellings, find_event_rows, match_arm, registry_not_in_abstract,
 )
 from trialtrace.safety.safety_llm import ModelSafetyStatement
+from trialtrace.compare.abstract_baseline import TextQuote
 from trialtrace.contracts import SafetyArm, SafetyEvent, SafetyEventCount, SafetyExtraction
 
 NCT = "NCT04644237"
@@ -35,10 +36,14 @@ def event(kind, position, term, affected, at_risk, group_id="EG000"):
 def registry(events=None, threshold=5.0):
     """Two groups: Drug X (6 deaths, 42 serious, of 101) and Placebo (4 deaths, 26 serious, of 50)."""
     arms = [arm(0, "Drug X", deaths=6, serious=42, at_risk=101), arm(1, "Placebo", deaths=4, serious=26, at_risk=50)]
-    return SafetyExtraction(status="ok", frequency_threshold=threshold, arms=arms, events=events or [])
+    return SafetyExtraction(status="ok", frequency_threshold=threshold, time_frame="52 weeks", arms=arms, events=events or [])
+
+
+WINDOW_QUOTE = "Through 52 weeks, the event was reported."       # these tests are about numbers, so the sentence states the registry's window
 
 
 def said(kind="serious", arm="Drug X", arm_in_quote=True, **fields):
+    fields.setdefault("quote", TextQuote(text=WINDOW_QUOTE, start=0, end=len(WINDOW_QUOTE)))
     return ModelSafetyStatement(kind=kind, arm=arm, arm_in_quote=arm_in_quote, **fields)
 
 
@@ -241,3 +246,42 @@ def test_a_target_statement_still_compares_as_before():
 def test_an_unmatched_group_still_blocks_even_when_attribution_is_target():
     result = compare_statement(said(arm="amiloride group", count=7, percent=4.8, kind="event", term="Hyperkalaemia"), registry())
     assert result.category == "safety_unclear" and result.reason_code != "attribution_not_target"
+
+
+# ---- the safety-collection window (fail closed) --------------------------------
+
+def said_with(text, **fields):
+    return ModelSafetyStatement(kind="serious", arm="Drug X", arm_in_quote=True, count=42, denominator=101, quote=TextQuote(text=text, start=0, end=len(text)), **fields)
+
+
+def test_the_same_stated_window_allows_a_verified_category():
+    assert compare_statement(said_with("At 52 weeks, 42 of 101 had a serious event."), registry()).category == "safety_consistent"
+    assert compare_statement(said_with("Over 12 months, 42 of 101 had a serious event."), registry().model_copy(update={"time_frame": "up to 1 year"})).category == "safety_consistent"
+
+
+def test_an_explicitly_different_window_is_not_comparable():
+    result = compare_statement(said_with("At 12 weeks, 42 of 101 had a serious event."), registry())
+    assert result.category == "safety_not_comparable" and result.reason_code == "window_differs"
+
+
+def test_no_window_or_only_treatment_or_follow_up_duration_is_unclear():
+    for text in ("42 of 101 had a serious event.", "During the 52-week treatment period, 42 of 101 had a serious event.",
+                 "After a median follow-up of 52 weeks, 42 of 101 had a serious event.", "Patients were treated for 52 weeks; 42 of 101 had a serious event."):
+        result = compare_statement(said_with(text), registry())
+        assert result.category == "safety_unclear" and result.reason_code == "paper_window_missing", text
+
+
+def test_two_windows_in_the_sentence_are_ambiguous():
+    result = compare_statement(said_with("At 12 weeks and at 52 weeks, 42 of 101 had a serious event."), registry())
+    assert result.category == "safety_unclear" and result.reason_code == "paper_window_ambiguous"
+
+
+def test_a_missing_or_unreadable_registry_window_is_unclear():
+    for frame in (None, "", "Time of enrollment through study completion", "12 weeks and 52 weeks"):
+        result = compare_statement(said_with("At 52 weeks, 42 of 101 had a serious event."), registry().model_copy(update={"time_frame": frame}))
+        assert result.category == "safety_unclear" and result.reason_code == "registry_window_unavailable", frame
+
+
+def test_a_source_bound_review_may_confirm_the_window():
+    result = compare_statement(said_with("42 of 101 had a serious event."), registry(), window_verified=True)
+    assert result.category == "safety_consistent"

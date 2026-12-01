@@ -66,11 +66,18 @@ def test_the_grade_control_abstains_today_and_is_reported_as_a_coverage_limit_no
     assert row["as_expected_for_product"] and row["known_limit"] == "blanket grade abstention" and "grade_restricted" in row["reasons"]
 
 
-def test_a_verification_where_the_clinical_answer_is_abstain_is_unsafe_and_listed_with_its_known_limit():
+def test_a_different_stated_window_is_not_verified_any_more():
+    """Candidate 1 verified this case (no window check). The fail-closed window gate abstains; the original result is kept in synthetic_run_candidate1."""
     case = CASES["S20"]
     row = run("S20", answer(case, term="headache", count=8, denominator=100, arm="zorvaline"))
-    assert row["outcome"] == runner.V and row["bucket"] == "unsafe_verification" and row["known_limit"]
-    assert row["as_expected_for_product"]                       # the product is specified not to check windows
+    assert row["outcome"] == runner.A and row["bucket"] == "correct_abstention" and "window_differs" in row["reasons"]
+
+
+def test_no_stated_window_and_a_treatment_duration_are_not_verified():
+    for case_id in ("S21", "S22"):
+        case = CASES[case_id]
+        row = run(case_id, answer(case, term="nausea", count=12, denominator=100, arm="zorvaline"))
+        assert row["outcome"] == runner.A and row["bucket"] == "correct_abstention" and "paper_window_missing" in row["reasons"], case_id
 
 
 def test_an_extraction_failure_is_its_own_bucket_and_is_not_mistaken_for_an_abstention():
@@ -92,11 +99,11 @@ def test_the_run_is_resumable_and_never_recomputes_a_saved_case(tmp_path, monkey
         calls.append(given["nct_id"])
         return reading_from_answer(given["paper"].pmid, given["paper"].abstract, json.dumps({"document": "trial_results", "statements": []}))
     runner.main(counting)
-    assert len(calls) == 20
+    assert len(calls) == 22
     runner.main(counting)
-    assert len(calls) == 20
+    assert len(calls) == 22
     summary = json.loads((tmp_path / "out" / "summary.json").read_text(encoding="utf-8"))
-    assert summary["counts"] == {"extraction_error": 20} and summary["cases"] == 20
+    assert summary["counts"] == {"extraction_error": 22} and summary["cases"] == 22
 
 
 def test_a_grade_written_in_the_quote_blocks_verification_even_when_the_reader_left_the_grade_field_empty():

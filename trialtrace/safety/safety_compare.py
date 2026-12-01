@@ -20,7 +20,7 @@
 #   Then, per trial: deaths or serious events the registry gives but no statement mentions
 #                                                                            -> safety_registry_not_in_abstract
 #
-# LIMITS:  the time window is NOT checked (an abstract statement carries none): said in every answer.
+# LIMITS:  the time window is checked fail-closed: a verified category needs a window stated in the abstract sentence that equals the registry's (safety_window.py).
 #          Names are matched by words, not meaning: a group or event written differently is "unclear".
 #          A difference is for review. It never says anyone did something wrong.
 #
@@ -38,6 +38,7 @@ from trialtrace.safety.safety_event import resolve_event
 from trialtrace.safety.safety_llm import ModelSafetyStatement, number_tokens
 from trialtrace.contracts import SafetyArm, SafetyEvent, SafetyExtraction
 from trialtrace.safety.safety_parser import safety_path
+from trialtrace.safety.safety_window import check_window
 
 PERCENT_TOLERANCE = 1.0     # a written percent may differ from the registry's by rounding (percentage points); counts must be equal
 GRADE_IN_QUOTE = re.compile(r"\bgrades?\s*(?:[≥>]=?\s*)?[1-5]\b", re.IGNORECASE)
@@ -148,7 +149,7 @@ def numbers_text(affected: int | None, at_risk: int | None, percent: float | Non
     return " / ".join(parts) if parts else "no number"
 
 
-def compare_statement(statement: ModelSafetyStatement, safety: SafetyExtraction | None, *, population_verified=False) -> SafetyComparison:
+def compare_statement(statement: ModelSafetyStatement, safety: SafetyExtraction | None, *, population_verified=False, window_verified=False) -> SafetyComparison:
     """Check inputs, definition, group and population before comparing numbers.
 
     Each step fills in the result and stops early if comparison is uncertain.
@@ -182,6 +183,8 @@ def compare_statement(statement: ModelSafetyStatement, safety: SafetyExtraction 
     if not read_registry_numbers(statement, safety, arm, result):
         return result
     if not check_same_population(statement, result):
+        return result
+    if not window_verified and not check_same_window(statement, safety, result):
         return result
     compare_checked_numbers(statement, result)
     return result
@@ -350,6 +353,17 @@ def check_same_population(statement: ModelSafetyStatement, result: SafetyCompari
                          "The numbers are not compared.")
         return False
     return True
+
+
+def check_same_window(statement: ModelSafetyStatement, safety: SafetyExtraction, result: SafetyComparison) -> bool:
+    """Fail closed: a verified category needs a stated abstract window equal to the registry's. Missing or ambiguous evidence is unclear, a different window is not comparable."""
+    check = check_window(statement.quote.text if statement.quote is not None else None, safety.time_frame)
+    if check.status == "compatible":
+        return True
+    result.category = "safety_not_comparable" if check.status == "differs" else "safety_unclear"
+    result.reason_code = check.code
+    result.reason = check.reason
+    return False
 
 
 def compare_checked_numbers(statement: ModelSafetyStatement, result: SafetyComparison) -> None:
