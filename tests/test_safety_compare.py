@@ -223,3 +223,21 @@ def test_no_verdict_words_and_the_window_limit_is_always_said():
         for word in ("violation", "wrong", "misreport", "hid", "failed to", "non-compliant", "switch"):
             assert word not in text
         assert "time window" in result.note
+
+
+# ---- trial identity gate: a matching group alone never makes a statement verified ---------------
+
+def test_a_matching_group_cannot_verify_a_statement_that_is_not_the_targets_own_result():
+    for state in ("other", "pooled", "unresolved"):
+        result = compare_statement(said(count=42, denominator=101, percent=41.6, attribution=state, attribution_reason="x"), registry())
+        assert result.category == "safety_unclear" and result.reason_code == "attribution_not_target"
+        assert result.registry_arm is None
+
+
+def test_a_target_statement_still_compares_as_before():
+    assert compare_statement(said(count=42, denominator=101, percent=41.6), registry()).category == "safety_consistent"
+
+
+def test_an_unmatched_group_still_blocks_even_when_attribution_is_target():
+    result = compare_statement(said(arm="amiloride group", count=7, percent=4.8, kind="event", term="Hyperkalaemia"), registry())
+    assert result.category == "safety_unclear" and result.reason_code != "attribution_not_target"

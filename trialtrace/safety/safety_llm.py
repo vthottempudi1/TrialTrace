@@ -580,7 +580,7 @@ def check_trial_attribution(statement, entry, abstract, target_nct_id):
     if not multi_study:
         if ids and target_nct_id and target_nct_id.upper() not in {i.upper() for i in ids}:
             return "target_trial_not_in_abstract"
-        return None
+        return check_study_phase(statement, abstract)
     evidence = entry.get("attribution_quote") if isinstance(entry, dict) else None
     if not target_nct_id or not isinstance(evidence, str) or not evidence:
         return "trial_attribution_unverified"
@@ -593,7 +593,24 @@ def check_trial_attribution(statement, entry, abstract, target_nct_id):
             or re.search(r"\b(?:pooled|combined|across (?:the )?(?:trials|studies))\b", evidence, re.IGNORECASE)):
         return "trial_attribution_unverified"
     statement.attribution_quote = evidence
-    return None
+    return check_study_phase(statement, abstract)
+
+
+# Narrow rule: the abstract itself says its report COVERS or COMBINES a main study and its extension, and the claim's own sentence
+# does not say which phase it reports. (A broader rule, any abstract mentioning a core study and an extension, lost 13 valid target
+# claims and caught none in saved data, so it was not used; D126.)
+PHASES_COMBINED = re.compile(r"\b(?:covers?|combines?|combined|includes?|pooled|reports?|presents?)\b[^.;]{0,80}\b(?:main|core|parent|pivotal|double[- ]blind|initial)\b[^.;]{0,60}\band\b[^.;]{0,40}\bextension\b", re.IGNORECASE)
+PHASE_MARK = re.compile(r"\bextension\b|\bopen[- ]label\b|\bdouble[- ]blind\b|\b(?:main|core|pivotal|parent|initial|acute|maintenance)\s+(?:study|trial|phase|period)\b|\b(?:long|short)[- ]term\b|\bfollow[- ]up (?:phase|period)\b|\bduring the [a-z\- ]{0,30}(?:phase|period)\b|\bweeks? \d+\b", re.IGNORECASE)
+
+
+def check_study_phase(statement, abstract):
+    """When the abstract says its report covers a main study and its extension together, the numbered sentence itself must say which
+    phase it reports; otherwise the claim cannot be tied to the target trial's phase and stays unresolved. Everything else is untouched."""
+    if not PHASES_COMBINED.search(abstract):
+        return None
+    if PHASE_MARK.search(sentence_text(abstract, statement.sentence)):
+        return None
+    return "trial_phase_unverified"
 
 
 def check_event_details(statement: ModelSafetyStatement, entry: dict, abstract: str) -> str | None:

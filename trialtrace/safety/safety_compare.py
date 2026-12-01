@@ -142,6 +142,13 @@ def compare_statement(statement: ModelSafetyStatement, safety: SafetyExtraction 
         sentence=statement.sentence, quote=statement.quote,
     )
     # Stop as soon as a step explains why the numbers cannot be compared.
+    # Trial identity first: matching a group alone never establishes that this is the registered trial's result.
+    if statement.attribution != "target":
+        result.category = "safety_unclear"
+        result.reason_code = "attribution_not_target"
+        result.reason = (f"The abstract statement is not established as this trial's own result (attribution: {statement.attribution}"
+                         f"{', ' + statement.attribution_reason if statement.attribution_reason else ''}). It is not compared with the registry.")
+        return result
     if not check_comparison_inputs(statement, safety, result):
         return result
     if not check_same_definition(statement, result):

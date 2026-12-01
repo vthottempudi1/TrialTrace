@@ -512,3 +512,41 @@ def test_a_printed_id_of_another_trial_is_unresolved_even_when_the_model_says_th
                                    target_nct_id="NCT00000001")
     assert reading.statements == []
     assert [(s.attribution, s.attribution_reason) for s in reading.non_target] == [("unresolved", "target_trial_not_in_abstract")]
+
+
+# --- study phase: a main study plus an extension needs phase evidence in the claim ---
+
+PHASES = "This report covers the main study and its long-term extension. "
+
+
+def test_a_claim_with_no_phase_in_a_main_plus_extension_abstract_is_unresolved(settings):
+    text = "Serious adverse events occurred in 8.2% of patients."
+    reading, _ = run(answer(statement("serious", text, percent=8.2, study="this_trial")), settings, PHASES + text)
+    assert reading.statements == []
+    assert [(s.attribution, s.attribution_reason) for s in reading.non_target] == [("unresolved", "trial_phase_unverified")]
+
+
+def test_a_claim_that_names_its_phase_is_kept_as_target(settings):
+    text = "In the long-term extension, serious adverse events occurred in 8.2% of patients."
+    reading, _ = run(answer(statement("serious", text, percent=8.2, study="this_trial")), settings, PHASES + text)
+    assert reading.statements[0].attribution == "target" and reading.non_target == []
+
+
+def test_both_phases_can_be_target_when_each_claim_names_its_phase(settings):
+    a = "In the double-blind period, 3 patients died."
+    b = "In the extension, 2 further patients died."
+    reading, _ = run(answer(statement("death", a, count=3, study="this_trial"), statement("death", b, count=2, study="this_trial")),
+                     settings, PHASES + a + " " + b)
+    assert [s.count for s in reading.statements] == [3, 2] and reading.non_target == []
+
+
+def test_an_extension_study_that_describes_only_its_own_phase_is_unaffected(settings):
+    text = "Serious adverse events occurred in 8.2% of patients."
+    reading, _ = run(answer(statement("serious", text, percent=8.2, study="this_trial")), settings,
+                     "This open-label extension followed earlier patients. " + text)
+    assert reading.statements[0].attribution == "target"
+
+
+def test_an_abstract_with_no_phase_wording_is_unaffected(settings):
+    reading, _ = run(answer(statement(arm="drug group", count=6)), settings)
+    assert reading.statements[0].attribution == "target"
