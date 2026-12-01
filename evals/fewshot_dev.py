@@ -21,7 +21,7 @@ from trialtrace.safety.safety_llm import SAFETY_PROMPT, reading_from_answer, wit
 
 FOLDER = Path("evals/fewshot_dev")
 MODEL = "gpt-6.1-sol"          # reader A of the earlier rounds
-WORKERS = 6
+WORKERS = 3
 MAX_EXAMPLE_CHARS = 2200
 PLACEHOLDER = "@@ABSTRACT@@"
 STUDY = {"target": "this_trial", "other": "other_study", "pooled": "pooled", "unresolved": "unclear"}
