@@ -176,14 +176,21 @@ def freeze_order():
     from evals.safety_overlap_check import harvest_previous
     from trialtrace.config import Settings
     from trialtrace.db.repository import list_trial_ids
+    from evals.select_safety_v14 import Pacer
+    pacer = Pacer(min_gap=2.0, retries=6, first_wait=10.0)
     pages, ncts, token = [], [], None
     with httpx.Client(timeout=60) as http:
         while True:
             params = {"format": "json", "pageSize": 1000, "filter.overallStatus": "COMPLETED", "filter.advanced": REGISTRY_FILTER, "fields": "NCTId"}
             if token:
                 params["pageToken"] = token
-            response = http.get("https://clinicaltrials.gov/api/v2/studies", params=params)
-            response.raise_for_status()
+
+            def once():
+                response = http.get("https://clinicaltrials.gov/api/v2/studies", params=params)
+                return response.status_code == 200, response, response.status_code in (429, 500, 502, 503, 504)
+            ok, response = pacer.call(once)
+            if not ok:
+                raise SystemExit("the registry search failed after retries; nothing was saved")
             body = response.json()
             pages.append(body)
             ncts += [study["protocolSection"]["identificationModule"]["nctId"] for study in body.get("studies", [])]
