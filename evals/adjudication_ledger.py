@@ -48,10 +48,13 @@ def ledger(version, reader="reader_a"):
             if gi not in new_pairs:
                 row["current_code"] = "missed"
                 row["wrong_fields_current"] = ""
+                row["label_vs_reader"] = ""
             else:
                 wrong = fields_wrong(new_statements, True, gold, new_statements[new_pairs[gi]])
                 row["current_code"] = "correct" if not wrong else "wrong fields"
                 row["wrong_fields_current"] = " ".join(wrong)
+                predicted = new_statements[new_pairs[gi]]
+                row["label_vs_reader"] = "; ".join(f"{f}: label={getattr(gold, f)!r} reader={getattr(predicted, f)!r}" for f in wrong)
             row["cause"] = ""      # to be classified by the owner: representation / system error / reference-or-conversion error / unresolved ambiguity
             rows.append(row)
         matched_new = set(new_pairs.values())
