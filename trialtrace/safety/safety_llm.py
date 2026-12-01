@@ -114,7 +114,8 @@ Answer with JSON only, no other text:
       "population": "the age or other subgroup this number describes, copied exactly; null when unrestricted or unstated",
       "event_scope": "serious only when explicitly serious, non_serious only when explicitly non-serious, all when explicitly all severity levels, otherwise unspecified",
       "study": "this_trial when the sentence reports the target trial's own participants; other_study when it reports a different study or a different treatment regimen than the target trial; pooled when numbers are combined across studies; unclear when the abstract does not settle it",
-      "detail_level": "total for an explicitly stated total, component for a cause-specific death or a part of a combined event class, otherwise unspecified",
+      "detail_level": "total for an aggregate class reported as a whole (a class or category term such as major bleeding, gastrointestinal disorders or serious infections, or a group's all-death or all-serious-event count): total for that class, not for all adverse events; component for a cause-specific death, or for an event the sentence states as a named part of a stated parent (the parent goes in parent); unspecified for a standalone named event, and whenever unsure",
+      "parent": "for an event with detail_level component only: the parent class copied exactly from the quote; otherwise null",
       "count": the number of participants affected, a whole number, or null,
       "denominator": the number of participants in that group, only if the quote states it, otherwise null,
       "percent": the percent of participants, only if the quote writes it as a percent, without the % sign, otherwise null,
@@ -135,6 +136,7 @@ Rules:
 - cause null does NOT mean death from any cause: it only means no specific cause is stated. Use all_cause for that.
 - Keep subgroup qualifiers such as AYAs/non-AYAs separately from the treatment name. Never erase a population restriction when matching an arm.
 - A total and its cause-specific details may overlap. Keep their exact evidence; never add them together. Preserve a combined named event class as one entry rather than splitting it into components unless separate component numbers are stated.
+- detail_level contract. total: the sentence reports a class of events as a whole ("major bleeding occurred in 3%", "gastrointestinal disorders (12%)", "serious infections developed in 5 patients"). component: the sentence states the parent and this event is part of it ("serious adverse events occurred in two patients (one pancreatitis and one syncope)" gives pancreatitis and syncope as component with parent serious adverse events; "strokes, including 3 haemorrhagic strokes" gives haemorrhagic stroke as component with parent strokes). unspecified: a standalone named event ("nausea", "headache", "hypoglycaemia", "heart failure"), even with a severity or other qualifier ("severe nausea", "moderate-to-severe hot flashes", "confirmed hypoglycaemia"), an event in a list ("headache (4%) and back pain (3%)"), an event only described as the most common, and a combined pair of named events ("nausea or vomiting") with no class term. A list, nearness in the sentence or a severity word alone never makes an event total or component. A class total is total only for that class.
 - Copy the quote character for character.
 - Use none_occurred only when the sentence says that NO participant had it ("no deaths occurred", "no patient developed", "no reports of serious adverse events", "no serious adverse events were observed"). "No significant", "no clinically relevant" or "no unexpected" is not none.
 - When a sentence gives a total and the same count split by group ("11 participants died (six in group A and five in group B)"), write one entry for the total with arm null and one entry per group.
@@ -176,6 +178,7 @@ class ModelSafetyStatement(BaseModel):
     error_code: str | None = None                   # why code rejected it
     attribution: Literal["target", "other", "pooled", "unresolved"] = "target"   # whose result this is; separate from whether the quote supports it
     attribution_reason: str | None = None
+    parent: str | None = None                       # an event with detail_level component: the stated parent class, copied from the quote
     arm_context: list[dict] = Field(default_factory=list)   # abstract sentences that contain the group wording: evidence for resolving it to a registry group
 
 
@@ -474,6 +477,14 @@ def check_scope_details(statement, entry, abstract):
         detail = "component"
     elif detail == "unspecified" and statement.kind in ("serious", "death") and not statement.term:
         detail = "total"
+    parent = entry.get("parent")
+    if detail == "component" and statement.kind == "event":
+        # a part is a part only of a parent the sentence states: no stated parent, no component
+        if isinstance(parent, str) and parent.strip() and find_name(parent.strip(), text) is not None:
+            statement.parent = parent.strip()
+        else:
+            detail = "unspecified"
+            statement.validation_notes.append("A component needs a parent written in the quote; none was found, so the detail level is unspecified.")
     statement.detail_level = detail
     # Also block loss of an age restriction in older stored model answers.
     age_subset = re.search(r"\b(?:non-)?AYAs?\b|\b(?:older|younger) (?:patients|participants|adults)\b", text, re.IGNORECASE)
