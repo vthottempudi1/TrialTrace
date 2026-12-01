@@ -61,23 +61,55 @@ def save_once(path, content, binary=False):
     os.chmod(path, stat.S_IREAD)
 
 
+class Pacer:
+    """Polite, retrying network access. The registry allows about 50 requests a minute; a rate-limit or server answer is retried INSIDE one fetch with a growing wait,
+    so a busy server does not use up a trial's counted attempts. Only when every retry fails does the fetch report failure."""
+
+    def __init__(self, min_gap=1.5, retries=5, first_wait=5.0, longest_wait=90.0, sleep=None, clock=None):
+        import time
+        self.min_gap, self.retries, self.first_wait, self.longest_wait = min_gap, retries, first_wait, longest_wait
+        self.sleep, self.clock, self.last = sleep or time.sleep, clock or time.monotonic, None
+        self.waited = []
+
+    def call(self, fetch):
+        """fetch() -> (ok, body, retryable). Returns (ok, body)."""
+        wait = self.first_wait
+        for attempt in range(self.retries):
+            if self.last is not None and self.clock() - self.last < self.min_gap:
+                self.sleep(self.min_gap - (self.clock() - self.last))
+            ok, body, retryable = fetch()
+            self.last = self.clock()
+            if ok or not retryable or attempt == self.retries - 1:
+                return ok, body
+            self.waited.append(wait)
+            self.sleep(wait)
+            wait = min(wait * 2, self.longest_wait)
+        return False, None
+
+
 class Fetcher:
     """The only network access. Replaced by a fake in tests. Each method returns (ok, bytes)."""
 
     def __init__(self):
         import httpx
         from trialtrace.config import Settings
-        self.http, self.settings = httpx.Client(timeout=60), Settings()
+        self.http, self.settings, self.pacer = httpx.Client(timeout=60), Settings(), Pacer()
 
     def registry(self, nct_id):
         from trialtrace.sources.registry import fetch_study
-        result = fetch_study(self.http, self.settings, nct_id)
-        return result.status == "ok", result.body
+
+        def once():
+            result = fetch_study(self.http, self.settings, nct_id)
+            return result.status == "ok", result.body, result.status == "unavailable"
+        return self.pacer.call(once)
 
     def pubmed(self, nct_id, pmids):
         from trialtrace.sources.pubmed import fetch_pubmed_records
-        result = fetch_pubmed_records(self.http, self.settings, nct_id, pmids)
-        return result.status == "ok", result.body
+
+        def once():
+            result = fetch_pubmed_records(self.http, self.settings, nct_id, pmids)
+            return result.status == "ok", result.body, result.status == "unavailable"
+        return self.pacer.call(once)
 
 
 def result_pmids(registry_json):

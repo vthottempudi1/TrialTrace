@@ -163,3 +163,42 @@ def test_set_c_records_the_stratum_and_the_sentence_and_respects_the_quota(monke
     assert [c["nct_id"] for c in result["sets"]["C"]] == ["NCT00000001", "NCT00000002"]
     assert result["challenge_strata"]["NCT00000001"]["stratum"] == "comparable_plain"
     assert result["summary"]["C"]["shortfall"] == 0 and result["summary"]["C"]["strata_filled"] == {"comparable_plain": 2}
+
+
+class Clock:
+    def __init__(self):
+        self.now, self.slept = 0.0, []
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def pacer(clock, **kwargs):
+    return runner.Pacer(sleep=clock.sleep, clock=clock.time, **kwargs)
+
+
+def test_requests_are_spaced_by_the_minimum_gap():
+    clock = Clock()
+    p = pacer(clock, min_gap=1.5)
+    for _ in range(3):
+        assert p.call(lambda: (True, b"x", False)) == (True, b"x")
+    assert clock.slept == [1.5, 1.5]
+
+
+def test_a_rate_limited_answer_is_retried_inside_the_fetch_with_a_growing_wait():
+    clock = Clock()
+    p = pacer(clock, min_gap=0, first_wait=5, longest_wait=12)
+    answers = iter([(False, None, True), (False, None, True), (False, None, True), (True, b"ok", False)])
+    assert p.call(lambda: next(answers)) == (True, b"ok")
+    assert p.waited == [5, 10, 12]
+
+
+def test_a_non_retryable_failure_is_not_retried_and_exhausted_retries_report_failure():
+    clock = Clock()
+    p = pacer(clock, min_gap=0, retries=3, first_wait=1)
+    assert p.call(lambda: (False, None, False)) == (False, None) and p.waited == []
+    assert p.call(lambda: (False, None, True)) == (False, None) and len(p.waited) == 2
