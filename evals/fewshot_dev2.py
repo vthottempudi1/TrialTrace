@@ -138,7 +138,9 @@ def synthetic_items():
             sentence = next(i for i, (a, b) in enumerate(spans, start=1) if a <= position < b)
             term = {"headache": "Headache", "nausea": "nausea", "hypotension": "hypotension"}
             statements.append(SimpleNamespace(kind=kind, sentence=sentence, term=next((v for k, v in term.items() if k in quote.lower()), None) if kind == "event" else None,
-                                              count=count, percent=percent, arm=arm, aliases={}, attribution=attribution))
+                                              count=count, percent=percent, arm=arm, aliases={}, attribution=attribution, population=None, denominator=None,
+                                              grade=None, treatment_related=False, cause=None, all_cause=False, measure="participant_proportion",
+                                              event_scope="unspecified", detail_level="unspecified"))
         items.append({"case": {"case_id": case_id, "nct_id": nct, "pmid": case_id, "abstract": abstract}, "labels": statements, "synthetic": True})
     return items
 
