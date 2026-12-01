@@ -2,12 +2,11 @@
 Originals are never edited. Each correction records old value, new value, evidence and rationale.
 Any rescoring against the amended copy is post-hoc adjudicated analysis, not new validation."""
 import json
-from datetime import date
+import sys
 from pathlib import Path
 
 from trialtrace.safety.safety_baseline import safety_sentence_spans
 
-AMENDMENT = "reference-amendment-1"
 DATE = "2026-11-30"
 
 # (set, case_id, sentence, kind, term or None, arm or None, field, new value, rationale)
@@ -32,6 +31,23 @@ EVIDENCE_ONLY = [
 ]
 
 
+# Amendment 2: rule 2 (event detail level, owner decision 2026-11-30). Detail is relative to the recorded parent:
+# component only when an explicit or documented definition establishes the parent; otherwise an aggregate class reported
+# as a whole is total for that class. "Total" does not imply all adverse events.
+CHANGES_2 = [
+    ("v12", "NCT00097591-17982182", 8, "event", "life-threatening bleeding", "prasugrel", "detail_level", "total",
+     "Rule 2: life-threatening bleeding is reported as a whole, so it is total for its own class; the abstract does not establish it as a part of major bleeding (no inference from proximity or clinical plausibility)."),
+    ("v12", "NCT00097591-17982182", 8, "event", "life-threatening bleeding", "clopidogrel", "detail_level", "total",
+     "Same as the prasugrel row."),
+]
+EVIDENCE_ONLY_2 = [
+    ("v12", "NCT00097591-17982182", 7, "event", "label unchanged (total): 'major bleeding' is an aggregate class reported as a whole, so total for major bleeding; the reader's 'unspecified' is the difference (prasugrel and clopidogrel rows)", 7),
+    ("v12", "NCT00097591-17982182", 8, "event", "label unchanged (component): nonfatal and fatal bleeding follow 'including', an explicit parent (life-threatening bleeding)", 8),
+    ("v10", "NCT01309386-24906437", 10, "event", "labels unchanged: gastrointestinal adverse events total; constipation and vomiting component (explicit 'including')", 10),
+]
+AMENDMENTS = {"1": (CHANGES, EVIDENCE_ONLY, "reference-amendment-1"), "2": (CHANGES_2, EVIDENCE_ONLY_2, "reference-amendment-2")}
+
+
 def sentence(abstract, number):
     a, b = safety_sentence_spans(abstract)[number - 1]
     return abstract[a:b]
@@ -51,11 +67,12 @@ def load(version):
     return records, cases
 
 
-def main():
+def main(number="1"):
+    changes, evidence_only, name = AMENDMENTS[number]
     log, by_set = [], {}
     for version in ("v10", "v11", "v12"):
         by_set[version] = load(version)
-    for version, case_id, sent, kind, term, arm, field, new, why in CHANGES:
+    for version, case_id, sent, kind, term, arm, field, new, why in changes:
         records, cases = by_set[version]
         nct, row = records[case_id]
         hits = [s for s in row["statements"] if s["sentence"] == sent and s["kind"] == kind
@@ -66,7 +83,7 @@ def main():
                         "arm": statement["arm"], "field": field, "old": statement[field], "new": new,
                         "evidence": sentence(cases[case_id]["abstract"], sent), "rationale": why})
             statement[field] = new
-    for version, case_id, sent, kind, note, source in EVIDENCE_ONLY:
+    for version, case_id, sent, kind, note, source in evidence_only:
         records, cases = by_set[version]
         log.append({"set": version, "case_id": case_id, "sentence": sent, "kind": kind, "field": "(value unchanged)",
                     "old": None, "new": None, "evidence": sentence(cases[case_id]["abstract"], source) + "  ||  " + sentence(cases[case_id]["abstract"], sent),
@@ -76,16 +93,19 @@ def main():
         touched = {entry["case_id"] for entry in log if entry["set"] == version}
         for case_id in touched:
             nct, row = records[case_id]
-            target = Path(f"evals/safety_{version}/amended_1/{nct}")
+            target = Path(f"evals/safety_{version}/amended_{number}/{nct}")
             target.mkdir(parents=True, exist_ok=True)
             (target / "references.jsonl").write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
-    record = {"amendment": AMENDMENT, "date": DATE, "note": "Separately versioned corrections to reference labels. Original labels, scores and freezes are unchanged. "
-              "Rescoring against these is post-hoc adjudicated analysis, not new validation. Not amended on purpose: stroke event_scope stays unspecified; "
-              "ATHENA composite endpoint and LOTUS zeros are scope/representation matters, not label errors; event detail-level rows wait for rule 2.",
+    extra = ("Not amended on purpose: stroke event_scope stays unspecified; ATHENA composite endpoint and LOTUS zeros are scope/representation matters, not label errors; "
+             "event detail-level rows wait for rule 2." if number == "1" else
+             "Rule 2 applied (owner decision 2026-11-30, with the clarification that detail level is relative to the recorded parent and 'total' does not imply all adverse events). "
+             "Only the life-threatening bleeding rows change; the other disputed rows keep their labels.")
+    record = {"amendment": name, "date": DATE, "note": "Separately versioned corrections to reference labels. Original labels, scores and freezes are unchanged. "
+              "Rescoring against these is post-hoc adjudicated analysis, not new validation. " + extra,
               "corrections": log}
-    Path("docs/SAFETY_REFERENCE_AMENDMENT_1.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
+    Path(f"docs/SAFETY_REFERENCE_AMENDMENT_{number}.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
     print(len(log), "entries;", sum(e["field"] != "(value unchanged)" for e in log), "value changes")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1] if len(sys.argv) > 1 else "1")
