@@ -67,7 +67,8 @@ def arm_key(text):
     """Segments joined by and/plus/+/comma are kept apart, so each dose stays with its own drug in a multi-drug regimen."""
     if text is None:
         return None
-    parts = re.split(r"\s+(?:and|plus)\s+|\s*\+\s*|\s*,\s*", str(text).lower())
+    text = re.sub(r"(?<=\d),(?=\d{3})", "", str(text).lower())          # 1,000 mg is one number
+    parts = re.split(r"\s+(?:and|plus)\s+|\s*\+\s*|,\s+", text)      # a comma splits arms only when a space follows
     return frozenset(key(part, ARM_FILLER) for part in parts if part.strip())
 
 

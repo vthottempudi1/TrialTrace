@@ -2,7 +2,8 @@ import json
 
 from trialtrace.safety.safety_llm import SAFETY_PROMPT, reading_from_answer
 
-SAE = "Serious adverse events occurred in two patients (one pancreatitis and one syncope)."
+SAE = "Serious adverse events occurred in two patients, including one pancreatitis and one syncope."
+SAE_PAREN = "Serious adverse events occurred in two patients (one pancreatitis and one syncope)."
 STROKE = "Strokes occurred in 12 patients, including 3 haemorrhagic strokes."
 
 
@@ -106,3 +107,28 @@ def test_deaths_counted_as_cases_are_counts_of_participants():
 def test_the_prompt_narrows_the_cases_exclusion_to_non_fatal_counts():
     assert "Deaths identify affected participants" in SAFETY_PROMPT
     assert "non-fatal" in SAFETY_PROMPT and "parent_evidence" in SAFETY_PROMPT
+
+
+from trialtrace.safety.safety_llm import explicit_link
+
+
+def test_valid_subset_wording_links_the_event_to_its_own_parent():
+    assert explicit_link("Bleeding occurred in 5%, including fatal bleeding in 1%.", "Bleeding", "fatal bleeding")
+    assert explicit_link("Serious infections occurred in 8%, of which pneumonia in 3%.", "Serious infections", "pneumonia")
+    assert explicit_link("Major bleeding (including intracranial haemorrhage) occurred in 2%.", "Major bleeding", "intracranial haemorrhage")
+
+
+def test_weak_or_misleading_wording_does_not_link():
+    assert not explicit_link("Bleeding occurred in 5%, among them hematoma in 2%.", "Bleeding", "hematoma")
+    assert not explicit_link("Bleeding occurred in 5%, such as hematoma in 2%.", "Bleeding", "hematoma")
+    assert not explicit_link("Bleeding (5%) and hematoma (2%) were reported.", "Bleeding", "hematoma")
+    # the list after "including" belongs to stroke, not to bleeding
+    assert not explicit_link("Bleeding occurred in 5% and stroke in 3%, including fatal stroke in 1%.", "Bleeding", "fatal stroke")
+    assert not explicit_link("Bleeding occurred in 5%; stroke, including fatal stroke, in 3%.", "Bleeding", "fatal stroke")
+    # event before parent
+    assert not explicit_link("Fatal bleeding was a part of the group of events, including bleeding.", "Bleeding", "fatal bleeding")
+
+
+def test_a_bare_parenthesis_does_not_make_a_component():
+    reading = read(SAE_PAREN, {"type": "event", "term": "pancreatitis", "count": 1, "detail_level": "component", "parent": "serious adverse events"})
+    assert reading.statements[0].detail_level == "unspecified"

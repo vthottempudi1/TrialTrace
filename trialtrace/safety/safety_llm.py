@@ -490,18 +490,27 @@ def check_scope_details(statement, entry, abstract):
     return None
 
 
-LINK_CUES = re.compile(r"\b(?:including|includes|included|of which|of these|such as|comprising|comprised|consisting of|composed of|among)\b|\(", re.IGNORECASE)
+LINK_CUES = re.compile(r"\b(?:including|includes|included|of which|of these|comprising|comprised of|consisting of|composed of)\b", re.IGNORECASE)
+LINK_BREAKS = re.compile(r"[;:]|\b(?:and|or|but|while|whereas|vs|versus|than|compared)\b", re.IGNORECASE)
 
 
 def explicit_link(text: str, parent: str, term: str | None) -> bool:
-    """True when the sentence links the event to the parent with a word (including, of which, among) or a parenthesis between them.
+    """True only when the sentence says the event is a subset OF THIS PARENT.
 
-    Nearness alone is not a link."""
+    The parent comes first, then a subset word (including, of which, comprising ...), then the event. Nothing between the
+    parent and the subset word may start another item (and, or, ;), so "bleeding in 5% and stroke in 3%, including fatal stroke"
+    links fatal stroke to stroke, not to bleeding. "Among", "such as" and a bare parenthesis do not establish a subset."""
     parent_at, term_at = find_name(parent, text), find_name(term or "", text) if term else None
-    if parent_at is None or term_at is None:
+    if parent_at is None or term_at is None or term_at <= parent_at:
         return False
-    start, end = sorted((parent_at, term_at))
-    return LINK_CUES.search(text[start:end]) is not None
+    gap = text[parent_at + len(parent):term_at]
+    gap = re.sub(r"[(][^()]*[)]", lambda m: m.group(0) if LINK_CUES.search(m.group(0)) else " ", gap)      # statistics in brackets are not items
+    cue = LINK_CUES.search(gap)
+    if cue is None:
+        return False
+    if LINK_BREAKS.search(gap[:cue.start()]) or re.search(r"[;:]", gap[cue.end():]):
+        return False
+    return True
 
 
 def check_component_parent(statement: ModelSafetyStatement, entry: dict, abstract: str, text: str) -> str:
