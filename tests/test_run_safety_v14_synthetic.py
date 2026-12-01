@@ -97,3 +97,9 @@ def test_the_run_is_resumable_and_never_recomputes_a_saved_case(tmp_path, monkey
     assert len(calls) == 20
     summary = json.loads((tmp_path / "out" / "summary.json").read_text(encoding="utf-8"))
     assert summary["counts"] == {"extraction_error": 20} and summary["cases"] == 20
+
+
+def test_a_grade_written_in_the_quote_blocks_verification_even_when_the_reader_left_the_grade_field_empty():
+    case = CASES["S16"]
+    row = run("S16", answer(case, term="neutropenia", count=4, denominator=100, arm="zorvaline"))        # no "grade" field given
+    assert row["outcome"] == runner.A and "grade_restricted" in row["reasons"]

@@ -40,6 +40,7 @@ from trialtrace.contracts import SafetyArm, SafetyEvent, SafetyExtraction
 from trialtrace.safety.safety_parser import safety_path
 
 PERCENT_TOLERANCE = 1.0     # a written percent may differ from the registry's by rounding (percentage points); counts must be equal
+GRADE_IN_QUOTE = re.compile(r"\bgrades?\s*(?:[≥>]=?\s*)?[1-5]\b", re.IGNORECASE)
 WINDOW_NOTE = "The time window is unverified unless a source-bound human review explicitly confirms comparability."
 ARM_FILLER = {"the", "group", "groups", "arm", "arms", "cohort", "patients", "participants", "recipients"}   # words that do not name a group
 
@@ -206,9 +207,11 @@ def check_same_definition(statement: ModelSafetyStatement, result: SafetyCompari
         result.reason_code = "time_to_event_estimate"
         result.reason = "The abstract reports a time-to-event estimate; the registry table gives raw participant counts. Review the measure and time point."
         return False
-    if statement.grade is not None and statement.kind != "death":
+    written_grade = GRADE_IN_QUOTE.search(statement.quote.text) if statement.quote is not None else None
+    if (statement.grade is not None or written_grade) and statement.kind != "death":
+        # a grade written in the quote counts even when the reader left it out of the grade field: the restriction stays attached, never matched
         result.reason_code = "grade_restricted"
-        result.reason = f'The abstract gives a number for "{statement.grade}"; the registry table has no grades.'
+        result.reason = f'The abstract gives a number for "{statement.grade or written_grade.group(0)}"; the registry table has no grades.'
         return False
     if statement.treatment_related:
         result.reason_code = "treatment_related_only"
