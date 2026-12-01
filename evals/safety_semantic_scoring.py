@@ -16,7 +16,7 @@ ARM_FILLER = {"the", "a", "an", "of", "group", "groups", "arm", "arms", "cohort"
               "subject", "subjects", "treatment", "treated", "receiving", "received", "who"}
 POPULATION_FILLER = {"the", "a", "an", "of", "patient", "patients", "those", "participant", "participants", "subject", "subjects",
                      "individual", "individuals", "people"}
-TERM_FILLER = {"the", "a", "an", "of", "in", "with", "adverse", "event", "events", "episode", "episodes", "occurrence", "occurrences"}
+TERM_FILLER = {"the", "a", "an", "of", "in", "with", "adverse", "event", "events"}      # episode, occurrence and case words stay: they carry the counting unit
 UNITS = {"microg": "ug", "mcg": "ug", "microgram": "ug", "micrograms": "ug"}
 SPELLING = [("aem", "em"), ("haem", "hem"), ("oed", "ed"), ("oea", "ea"), ("aes", "es"), ("oesoph", "esoph"), ("foet", "fet"),
             ("gynaec", "gynec"), ("leuc", "leuk"), ("paed", "ped")]
@@ -63,8 +63,16 @@ def key(text, filler, term=False):
     return frozenset(found)
 
 
+def arm_key(text):
+    """Segments joined by and/plus/+/comma are kept apart, so each dose stays with its own drug in a multi-drug regimen."""
+    if text is None:
+        return None
+    parts = re.split(r"\s+(?:and|plus)\s+|\s*\+\s*|\s*,\s*", str(text).lower())
+    return frozenset(key(part, ARM_FILLER) for part in parts if part.strip())
+
+
 def arm_equal(gold, predicted):
-    return key(gold, ARM_FILLER) == key(predicted, ARM_FILLER)
+    return arm_key(gold) == arm_key(predicted)
 
 
 def population_equal(gold, predicted):

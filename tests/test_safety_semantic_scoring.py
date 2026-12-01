@@ -41,7 +41,7 @@ def test_none_equals_none_only():
 
 
 @pytest.mark.parametrize("a,b", [
-    ("headache", "Headaches"), ("hypoglycaemia", "hypoglycemia"), ("hypoglycaemia", "hypoglycaemic episodes"), ("anaemia", "anemia"),
+    ("headache", "Headaches"), ("hypoglycaemia", "hypoglycemia"), ("serious bleeding", "serious bleeding event"), ("anaemia", "anemia"),
     ("upper respiratory infection", "Upper respiratory tract infection"), ("hot flushes", "hot flashes"),
     ("Acute renal failure", "renal failure acute"),
 ])
@@ -52,6 +52,7 @@ def test_harmless_event_wording_is_the_same(a, b):
 @pytest.mark.parametrize("a,b", [
     ("Moderate-to-severe hot flashes", "hot flashes"),               # severity
     ("non-severe hypoglycaemic episodes", "severe hypoglycaemic episodes"),
+    ("hypoglycaemia", "hypoglycaemic episodes"),            # counting unit (episodes) is not erased
     ("severe hypoglycaemic episodes", "severe episodes"),            # event name lost
     ("multiple hypoglycemic events", "hypoglycemia"),                # recurrence
     ("confirmed hypoglycaemia", "hypoglycaemia"),
@@ -91,3 +92,8 @@ def test_semantic_scoring_does_not_touch_detail_level_or_cause_meaning():
     gold, found = statement(detail_level="total", cause="cardiovascular"), statement(detail_level="unspecified", cause="cardiac")
     with semantic_scoring():
         assert not field_correct(gold, found, "detail_level") and not field_correct(gold, found, "cause")
+
+
+def test_each_dose_stays_with_its_own_drug_in_a_multi_drug_regimen():
+    assert not arm_equal("drugA 10 mg and drugB 20 mg", "drugA 20 mg and drugB 10 mg")
+    assert arm_equal("10 mg of X and 20 mg of Y", "Y 20 mg and X 10 mg")
