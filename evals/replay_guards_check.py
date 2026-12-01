@@ -10,8 +10,14 @@ from trialtrace.safety.safety_llm import reading_from_answer
 IGNORE = {"llm", "validation_notes"}
 
 
+DEFAULTS = {"attribution": "target", "attribution_reason": None}      # fields added after the old answers were saved
+
+
 def record(statement):
-    return json.dumps({k: v for k, v in statement.items() if k not in IGNORE}, sort_keys=True, ensure_ascii=False)
+    data = {k: v for k, v in statement.items() if k not in IGNORE}
+    for key, value in DEFAULTS.items():
+        data.setdefault(key, value)
+    return json.dumps(data, sort_keys=True, ensure_ascii=False)
 
 
 def replay(version, reader="reader_a"):
@@ -29,8 +35,8 @@ def replay(version, reader="reader_a"):
         case = cases[case_id]
         new = reading_from_answer(case["pmid"], case["abstract"], text, target_nct_id=case["nct_id"]).model_dump(mode="json")
         parts = {}
-        for name in ("statements", "rejected"):
-            before, after = Counter(record(s) for s in old[name]), Counter(record(s) for s in new[name])
+        for name in ("statements", "rejected", "non_target"):
+            before, after = Counter(record(s) for s in old.get(name, [])), Counter(record(s) for s in new[name])
             parts[name] = (list((before - after).elements()), list((after - before).elements()))
         head = (old["status"], old.get("error_code")) != (new["status"], new.get("error_code"))
         if head or any(a or b for a, b in parts.values()):

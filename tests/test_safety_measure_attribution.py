@@ -54,7 +54,7 @@ def test_distant_trial_list_does_not_attribute_a_result(scope):
     abstract = quote + f" Trials included {TARGET}, NCT23456789 and NCT34567890."
     result = read(abstract, quote, attribution_quote=scope)
     assert not result.statements
-    assert result.rejected[0].error_code == "trial_attribution_unverified"
+    assert result.non_target[0].attribution_reason == "trial_attribution_unverified"
 
 
 def test_pooled_result_cannot_use_a_target_mention_as_attribution():
@@ -65,7 +65,7 @@ def test_pooled_result_cannot_use_a_target_mention_as_attribution():
 
 def test_single_other_trial_is_rejected():
     quote = "In NCT23456789, deaths occurred in 10% of participants."
-    assert read(quote, quote).rejected[0].error_code == "target_trial_not_in_abstract"
+    assert read(quote, quote).non_target[0].attribution_reason == "target_trial_not_in_abstract"
 
 
 def test_missing_target_in_multi_trial_paper_abstains():
@@ -78,7 +78,7 @@ def test_multi_trial_text_without_multiple_registry_ids_still_needs_attribution(
     quote = "Deaths occurred in 10% of participants."
     result = read("This analysis covers three trials. " + quote, quote)
     assert not result.statements
-    assert result.rejected[0].error_code == "trial_attribution_unverified"
+    assert result.non_target[0].attribution_reason == "trial_attribution_unverified"
 
 
 def test_measure_and_attribution_survive_database_round_trip(conn):

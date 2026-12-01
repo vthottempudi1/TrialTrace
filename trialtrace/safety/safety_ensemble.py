@@ -192,5 +192,6 @@ def read_with_ensemble(paper: Paper, settings: Settings, models=MODELS, judge_mo
     kept.sort(key=lambda s: (s.sentence or 0, s.quote.start if s.quote else 0))
     document = readings[usable[0]].document
     merged = ModelSafetyReading(pmid=paper.pmid, status="ok", document=document, statements=kept,
+                                non_target=readings[usable[0]].non_target,
                                 reason=f"{ENSEMBLE_VERSION}: {len(usable)} readers, {len(parts['judged'])} judged")
     return merged, parts

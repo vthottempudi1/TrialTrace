@@ -175,7 +175,10 @@ def read_safety_for_trial(
         from trialtrace.safety.safety_identity import check_reading_identity
         reading = check_reading_identity(reading, stored["abstract"], safety, snapshot.title)
         row.update(status=reading.status, document=reading.document, error_code=reading.error_code, reason=reading.reason)
-        statement_rows = [model_statement_row(statement) for statement in reading.statements + reading.rejected]
+        set_aside = [claim.model_copy(update={"error_code": "attribution_" + claim.attribution,
+                                              "validation_notes": claim.validation_notes + [f"attribution {claim.attribution}: {claim.attribution_reason}"]})
+                     for claim in reading.non_target]      # supported by the quote but not provably the target's result: stored, never used
+        statement_rows = [model_statement_row(statement) for statement in reading.statements + reading.rejected + set_aside]
         save_safety_reading(conn, row, statement_rows)
 
         if reading.status == "failed":

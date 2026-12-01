@@ -9,7 +9,7 @@ DIFFERENCES = {"safety_number_differs", "safety_in_paper_not_registry"}
 def score(items, outputs):
     counts = dict.fromkeys(("cases", "target_labels", "accepted_target_predictions", "target_matches",
         "source_labels", "raw_source_predictions", "supported_source_predictions", "source_inventory_matches",
-        "all_fields_correct", "all_fields_correct_exact_text", "exact_report_category", "false_consistent", "consistent_predictions",
+        "all_fields_correct", "all_fields_correct_exact_text", "non_target_claims", "non_target_other", "non_target_pooled", "non_target_unresolved", "exact_report_category", "false_consistent", "consistent_predictions",
         "verified_comparisons", "differences", "differences_discovered_and_routed", "difference_statements_in_flagged_cases",
         "empty_target_cases", "empty_target_confident_empty", "empty_target_cases_with_predictions",
         "reading_failures", "rejected_statements", "helper_proposals", "helper_correct", "helper_window_claims",
@@ -41,6 +41,9 @@ def score(items, outputs):
         counts["source_inventory_matches"] += len(source_pairs)
         counts["reading_failures"] += out["reading"]["status"] != "ok"
         counts["rejected_statements"] += len(out["reading"]["rejected"])
+        for claim in out["reading"].get("non_target", []):
+            counts["non_target_claims"] += 1
+            counts["non_target_" + claim["attribution"]] += 1
         counts["empty_target_cases"] += not target
         if not target:
             counts["empty_target_confident_empty"] += not accepted and out["reading"]["status"] == "ok"

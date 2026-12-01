@@ -468,3 +468,47 @@ def test_a_population_named_only_in_another_sentence_is_not_kept_on_the_statemen
                                       population="patients in the French centers")), settings, abstract)
     found = reading.statements[0]
     assert found.population is None and found.population_scope_unverified is True
+
+
+# --- attribution is a separate state from source support ---
+
+def test_a_claim_the_model_calls_another_study_is_kept_for_review_and_is_not_a_target_finding(settings):
+    reading, _ = run(answer(statement(arm="drug group", count=6, study="other_study")), settings)
+    assert reading.statements == [] and reading.rejected == []
+    assert [(s.attribution, s.count, s.error_code) for s in reading.non_target] == [("other", 6, None)]
+
+
+def test_pooled_wording_in_the_quote_makes_the_claim_pooled_even_when_the_model_says_this_trial(settings):
+    text = "In the pooled analysis, 6 deaths occurred in the drug group."
+    reading, _ = run(answer(statement("death", text, arm="drug group", count=6, study="this_trial")), settings, "Intro. " + text)
+    assert reading.statements == [] and reading.non_target[0].attribution == "pooled"
+
+
+def test_unclear_is_unresolved_and_a_claim_with_no_study_field_stays_target_as_before(settings):
+    reading, _ = run(answer(statement(arm="drug group", count=6, study="unclear")), settings)
+    assert reading.non_target[0].attribution == "unresolved"
+    reading, _ = run(answer(statement(arm="drug group", count=6)), settings)
+    assert reading.statements[0].attribution == "target" and reading.non_target == []
+
+
+def test_this_trial_is_target(settings):
+    reading, _ = run(answer(statement(arm="drug group", count=6, study="this_trial")), settings)
+    assert reading.statements[0].attribution == "target"
+
+
+def test_a_multi_study_abstract_with_no_evidence_span_is_unresolved_not_silently_dropped(settings):
+    abstract = "Trial NCT00000001 and trial NCT00000002 were run. " + DEATHS
+    client = FakeClient(answer(statement(arm="drug group", count=6, study="this_trial")))
+    reading = read_safety_with_llm(Paper(pmid="1", abstract=abstract), settings, client=client, sleep=lambda s: None,
+                                   target_nct_id="NCT00000001")
+    assert reading.statements == []
+    assert [(s.attribution, s.attribution_reason) for s in reading.non_target] == [("unresolved", "trial_attribution_unverified")]
+
+
+def test_a_printed_id_of_another_trial_is_unresolved_even_when_the_model_says_this_trial(settings):
+    abstract = "Trial NCT00000009. " + DEATHS
+    client = FakeClient(answer(statement(arm="drug group", count=6, study="this_trial")))
+    reading = read_safety_with_llm(Paper(pmid="1", abstract=abstract), settings, client=client, sleep=lambda s: None,
+                                   target_nct_id="NCT00000001")
+    assert reading.statements == []
+    assert [(s.attribution, s.attribution_reason) for s in reading.non_target] == [("unresolved", "target_trial_not_in_abstract")]

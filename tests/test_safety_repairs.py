@@ -43,7 +43,7 @@ def test_phase_number_does_not_mean_several_trials(phase):
 
 def test_real_multi_trial_text_still_requires_attribution():
     quote = "Neutropenia affected 10% of patients."
-    assert parse("We pooled three trials. " + quote, event(quote, percent=10)).rejected[0].error_code == "trial_attribution_unverified"
+    assert parse("We pooled three trials. " + quote, event(quote, percent=10)).non_target[0].attribution_reason == "trial_attribution_unverified"
 
 
 def test_event_clause_order_ignores_an_introductory_comparator():

@@ -111,6 +111,7 @@ Answer with JSON only, no other text:
       "arm": "the treatment group, copied exactly from the abstract (the sentence, or the rest of the abstract when the sentence does not name it); keep age/subgroup information separately in population; if the abstract names exactly one study treatment and the sentence does not name a group, use that treatment name; null if no treatment group is stated or the group is unclear",
       "population": "the age or other subgroup this number describes, copied exactly; null when unrestricted or unstated",
       "event_scope": "serious only when explicitly serious, non_serious only when explicitly non-serious, all when explicitly all severity levels, otherwise unspecified",
+      "study": "this_trial when the sentence reports the target trial's own participants; other_study when it reports a different study or a different treatment regimen than the target trial; pooled when numbers are combined across studies; unclear when the abstract does not settle it",
       "detail_level": "total for an explicitly stated total, component for a cause-specific death or a part of a combined event class, otherwise unspecified",
       "count": the number of participants affected, a whole number, or null,
       "denominator": the number of participants in that group, only if the quote states it, otherwise null,
@@ -137,6 +138,7 @@ Rules:
 - When a sentence gives a total and the same count split by group ("11 participants died (six in group A and five in group B)"), write one entry for the total with arm null and one entry per group.
 - When a sentence gives an event with explicitly numbered parts and their own denominators (for example symptomatic and asymptomatic hypotension), write the parts with detail_level component and each part's own stated denominator; never add the parts to a total.
 - Fill count only when the sentence clearly says how many participants were affected. If it counts "cases" or episodes and does not say they are people, leave count null and keep the quote.
+- study: a printed registry ID does not make a result this trial's if the treatments or design described are different. Use unclear rather than guess.
 - If the abstract has no safety statements, answer with "statements": [].
 
 <abstract>
@@ -170,6 +172,8 @@ class ModelSafetyStatement(BaseModel):
     sentence: int | None = None                     # 1 = the first sentence of the abstract
     quote: TextQuote | None = None
     error_code: str | None = None                   # why code rejected it
+    attribution: Literal["target", "other", "pooled", "unresolved"] = "target"   # whose result this is; separate from whether the quote supports it
+    attribution_reason: str | None = None
 
 
 class ModelSafetyReading(BaseModel):
@@ -180,6 +184,7 @@ class ModelSafetyReading(BaseModel):
     document: str | None = None                     # what kind of paper the model says it is
     statements: list[ModelSafetyStatement] = Field(default_factory=list)    # passed every check
     rejected: list[ModelSafetyStatement] = Field(default_factory=list)      # failed a check: kept, never used
+    non_target: list[ModelSafetyStatement] = Field(default_factory=list)    # passed every check on the quote, but attribution is other, pooled or unresolved: kept for review, never a target finding
     error_code: str | None = None                   # why the whole answer failed
     reason: str | None = None                       # why code set statements aside, when it matters
     llm: LLMResult | None = None                    # model, tokens, time (None if no call was made)
@@ -537,6 +542,28 @@ def check_measure(statement: ModelSafetyStatement, entry: dict, abstract: str) -
     return None
 
 
+POOLED_CUES = re.compile(r"\bpooled\b|\bintegrated analysis\b|\bcombined analysis\b|\bacross (?:the )?(?:\w+ ){0,2}(?:trials|studies)\b|\bmeta-analys", re.IGNORECASE)
+STUDY_STATES = {"this_trial": "target", "other_study": "other", "pooled": "pooled", "unclear": "unresolved"}
+
+
+def attribution_state(statement, entry, abstract, target_nct_id):
+    """Whose result is this statement? Separate from whether its quote supports it. Returns (state, reason).
+
+    target = the target trial's own participants, unresolved = not provable, other = another study or regimen,
+    pooled = numbers combined across studies. Anything but target is kept for review and never used as a target finding.
+    The model says what it believes; code can only make the answer more cautious, never less.
+    """
+    said = entry.get("study") if isinstance(entry, dict) else None
+    state = STUDY_STATES.get(said, "target")                  # an older answer with no study field keeps the old rules
+    reason = None if said is None else f"model said {said}"
+    if POOLED_CUES.search(statement.quote.text):
+        return "pooled", "the quote itself describes pooled or cross-study numbers"
+    code = check_trial_attribution(statement, entry, abstract, target_nct_id)
+    if code is not None and state == "target":
+        return "unresolved", code                              # multi-study abstract without an exact evidence span
+    return state, reason
+
+
 def check_trial_attribution(statement, entry, abstract, target_nct_id):
     """Require a short, exact, unambiguous evidence span in multi-ID abstracts.
 
@@ -833,13 +860,16 @@ def reading_from_answer(pmid: str, abstract: str, answer: str, llm: LLMResult | 
         return ModelSafetyReading(pmid=pmid, status="failed", error_code="bad_statements", document=document, llm=llm)
 
     # 1. Check every statement on its own. Passed and rejected are kept apart.
-    statements, rejected = [], []
+    statements, rejected, non_target = [], [], []
     for entry in entries:
         statement = check_statement(entry, abstract)
         if statement.error_code is None:
-            statement.error_code = check_trial_attribution(statement, entry, abstract, target_nct_id)
-        if statement.error_code is None:
+            state, why = attribution_state(statement, entry, abstract, target_nct_id)
+            statement.attribution, statement.attribution_reason = state, why
+        if statement.error_code is None and statement.attribution == "target":
             statements.append(statement)
+        elif statement.error_code is None:
+            non_target.append(statement)        # supported by its quote, but not (provably) the target trial's result
         else:
             rejected.append(statement)
 
@@ -859,5 +889,5 @@ def reading_from_answer(pmid: str, abstract: str, answer: str, llm: LLMResult | 
 
     return ModelSafetyReading(
         pmid=pmid, status="ok", document=document, statements=statements, rejected=rejected,
-        reason=reason, llm=llm,
+        non_target=non_target, reason=reason, llm=llm,
     )
