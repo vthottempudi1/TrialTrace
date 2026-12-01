@@ -28,7 +28,7 @@ TRACKED_CODE = [
     "trialtrace/safety/safety_llm.py", "trialtrace/safety/safety_arm.py", "trialtrace/safety/safety_event.py", "trialtrace/safety/safety_compare.py",
     "trialtrace/safety/safety_baseline.py", "trialtrace/safety/read_safety.py", "trialtrace/config.py", "trialtrace/contracts.py",
     "evals/safety_v4_reference.py", "evals/safety_semantic_scoring.py", "evals/score_safety_v4.py", "evals/safety_overlap_check.py",
-    "evals/safety_v14_screen.py", "evals/predraw_freeze_v14.py", "evals/select_safety_v14.py", "evals/run_safety_v14_synthetic.py",
+    "evals/safety_v14_screen.py", "evals/predraw_freeze_v14.py", "evals/select_safety_v14.py", "evals/run_safety_v14_synthetic.py", "evals/safety_v14_verify.py", "tests/test_safety_v14_verify.py",
     "trialtrace/safety/safety_identity.py", "trialtrace/safety/safety_parser.py", "trialtrace/paper_reader.py", "trialtrace/llm.py",
     "trialtrace/parse/pubmed_parser.py", "trialtrace/sources/registry.py", "trialtrace/sources/pubmed.py",
     "tests/test_select_safety_v14.py", "tests/test_run_safety_v14_synthetic.py", "tests/test_safety_v14_screen.py", "tests/test_safety_overlap_check.py",
@@ -74,6 +74,18 @@ def snapshot(files, target):
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(Path(name).read_bytes())
         os.chmod(destination, stat.S_IREAD)
+
+
+EVALUATED_COMMIT = "c66394d"        # the code that produced synthetic candidate 2 (reader, comparison gate, window gate, scorers)
+
+
+def superseded():
+    """The earlier system freeze this one replaces (made necessary by adding freeze verification to the selection runner). Kept read-only, never edited."""
+    old = FOLDER / "system_freeze_superseded_1.json"
+    if not old.exists():
+        return None
+    return {"file": old.name, "sha256": sha(old), "reason": "the selection runner had to verify both freeze records, which changes two frozen files; "
+            "no fresh abstract had been fetched. The evaluated reader, gate and scorers are unchanged (see changed_since_evaluated_commit)."}
 
 
 def folder_hash(folder):
@@ -145,6 +157,8 @@ def freeze_system():
         "seeds": {"candidate_order": SEED_ORDER, "second_labeller_sample": SEED_SECOND_LABELLER}, "sizes": SIZES, "registry_filter": REGISTRY_FILTER,
         "aims": AIMS, "safety_tests": tests.stdout.strip().splitlines()[-1] if tests.stdout.strip() else "no output",
         "development_evidence": development_evidence(settings), "snapshot": "evals/safety_v14/system_snapshot (read-only copies of every hashed file)",
+        "evaluated_code_commit": EVALUATED_COMMIT, "changed_since_evaluated_commit": git("diff", "--name-only", EVALUATED_COMMIT, "HEAD").splitlines(),
+        "supersedes": superseded(),
         "external_timestamp": "none; a local commit is not an external timestamp",
     }
     snapshot(sorted(set(TRACKED_CODE) | set(loaded)) + IGNORED_INPUTS, FOLDER / "system_snapshot")
@@ -155,6 +169,8 @@ def freeze_order():
     system_path = FOLDER / "system_freeze.json"
     if not system_path.exists():
         raise SystemExit("freeze the system first")
+    from evals.safety_v14_verify import verify_system
+    verify_system()                 # stop if any frozen input has changed
     import httpx
     import psycopg
     from evals.safety_overlap_check import harvest_previous

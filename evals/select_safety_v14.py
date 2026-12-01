@@ -27,6 +27,7 @@ from pathlib import Path
 
 from evals.safety_overlap_check import Seen, fill, harvest_previous
 from evals.safety_v14_screen import STRATA, screen
+from evals.safety_v14_verify import verify_order
 from trialtrace.parse.pubmed_parser import parse_article
 from trialtrace.safety.safety_baseline import read_safety_statements
 from trialtrace.safety.safety_parser import parse_safety
@@ -272,6 +273,7 @@ def cross_set_check(record):
 
 def main():
     argparse.ArgumentParser().parse_args()
+    verify_order()                  # both freeze records must still match before anything is fetched
     order = json.loads((FOLDER / "candidate_order.json").read_text(encoding="utf-8"))
     snapshot = json.loads((FOLDER / "excluded_trials_snapshot.json").read_text(encoding="utf-8"))
     previous = harvest_previous("evals")
