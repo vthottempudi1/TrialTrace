@@ -132,3 +132,21 @@ def test_weak_or_misleading_wording_does_not_link():
 def test_a_bare_parenthesis_does_not_make_a_component():
     reading = read(SAE_PAREN, {"type": "event", "term": "pancreatitis", "count": 1, "detail_level": "component", "parent": "serious adverse events"})
     assert reading.statements[0].detail_level == "unspecified"
+
+
+# Valid relationships the parent-first rule MISSES. This is a conservative implementation limit, not a linguistic rule:
+# each stays unresolved (unspecified) and is never assigned to a wrong parent.
+MISSED_RELATIONSHIPS = [
+    ("Pneumonia accounted for two of the serious infections.", "pneumonia", "serious infections"),
+    ("Of the 8 serious infections, 2 were pneumonia.", "pneumonia", "serious infections"),
+    ("Serious infections occurred in 8 patients, mostly pneumonia (n=2).", "pneumonia", "serious infections"),
+    ("Pneumonia was the most common serious infection (2 patients).", "pneumonia", "serious infection"),
+]
+
+
+def test_valid_relationships_the_parent_first_rule_misses_stay_unresolved():
+    for sentence, term, parent in MISSED_RELATIONSHIPS:
+        assert not explicit_link(sentence, parent, term), sentence
+        reading = read(sentence, {"type": "event", "term": term, "count": 2, "detail_level": "component", "parent": parent})
+        found = reading.statements[0] if reading.statements else None
+        assert found is None or (found.detail_level == "unspecified" and found.parent is None), sentence
