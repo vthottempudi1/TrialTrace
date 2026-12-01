@@ -32,6 +32,7 @@ import re
 from pydantic import BaseModel, Field
 
 from trialtrace.compare.abstract_baseline import TextQuote
+from trialtrace.safety.safety_arm import claim_binds_to_group, resolve_arm
 from trialtrace.safety.safety_baseline import EVENT_TERMS
 from trialtrace.safety.safety_llm import ModelSafetyStatement
 from trialtrace.contracts import SafetyArm, SafetyEvent, SafetyExtraction
@@ -61,6 +62,7 @@ class SafetyComparison(BaseModel):
     sentence: int | None = None
     quote: TextQuote | None = None
     note: str = WINDOW_NOTE
+    arm_resolution: dict | None = None      # how the abstract's group wording was resolved to a registry group, with the evidence sentences
 
 
 def name_words(text: str) -> list[str]:
@@ -205,21 +207,36 @@ def check_same_definition(statement: ModelSafetyStatement, result: SafetyCompari
 
 
 def find_comparison_arm(statement: ModelSafetyStatement, safety: SafetyExtraction, result: SafetyComparison) -> SafetyArm | None:
-    """Find one certain registry group; otherwise record why the group is unclear."""
+    """Find one certain registry group; otherwise record why the group is unclear.
+
+    The abstract's wording is kept as written (paper_arm). The registry group it resolves to, and the abstract sentences
+    that support that, are recorded separately in result.arm_resolution."""
     result.category = "safety_unclear"
-    if statement.arm is not None and statement.arm_in_quote is False:
+    if statement.arm is None:
+        arm = match_arm(None, safety.arms)
+        if arm is None:
+            result.reason_code = "group_not_stated"
+            result.reason = f"The abstract states no group and the registry lists {len(safety.arms)} groups (groups are never added up)."
+            return None
+        result.registry_arm = arm.title
+        return arm
+    claim_text = statement.quote.text if statement.quote else ""
+    resolution = resolve_arm(statement.arm, statement.sentence, claim_text, statement.arm_context, safety.arms)
+    result.arm_resolution = resolution.model_dump()
+    if resolution.status == "combined":
+        result.category = "safety_not_comparable"
+        result.reason_code = "arm_combined"
+        result.reason = f'The group "{statement.arm}" names several registry groups together ({resolution.reason}); combined groups are not compared with one group.'
+        return None
+    if statement.arm_in_quote is False and claim_binds_to_group(statement.arm, claim_text, safety.arms) is None:
         result.reason_code = "group_outside_quote"
         result.reason = f'The group "{statement.arm}" is named outside this event clause, so code cannot tie it to this number without review.'
         return None
-    arm = match_arm(statement.arm, safety.arms)
-    if arm is None:
-        if statement.arm is None:
-            result.reason_code = "group_not_stated"
-            result.reason = f"The abstract states no group and the registry lists {len(safety.arms)} groups (groups are never added up)."
-        else:
-            result.reason_code = "group_name_unresolved"
-            result.reason = f'The group "{statement.arm}" could not be matched to exactly one registry group by its title.'
+    if resolution.status != "resolved":
+        result.reason_code = "group_name_unresolved"
+        result.reason = f'The group "{statement.arm}" could not be resolved to exactly one registry group: {resolution.reason}.'
         return None
+    arm = next(a for a in safety.arms if a.group_id == resolution.registry_group_id)
     result.registry_arm = arm.title
     return arm
 

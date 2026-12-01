@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from trialtrace.compare.abstract_baseline import TextQuote, find_name
 from trialtrace.compare.abstract_llm import read_json
+from trialtrace.safety.safety_arm import sentences_naming
 from trialtrace.safety.safety_baseline import DEATH, NOT_AN_ABSENCE, SERIOUS, clause_bounds, safety_sentence_spans
 from trialtrace.config import Settings
 from trialtrace.llm import LLMResult, call_llm
@@ -174,6 +175,7 @@ class ModelSafetyStatement(BaseModel):
     error_code: str | None = None                   # why code rejected it
     attribution: Literal["target", "other", "pooled", "unresolved"] = "target"   # whose result this is; separate from whether the quote supports it
     attribution_reason: str | None = None
+    arm_context: list[dict] = Field(default_factory=list)   # abstract sentences that contain the group wording: evidence for resolving it to a registry group
 
 
 class ModelSafetyReading(BaseModel):
@@ -649,6 +651,7 @@ def check_treatment_group(statement: ModelSafetyStatement, entry: dict, abstract
         if statement.arm_in_quote and find_name(statement.arm, quote.text[left:right]) is None:
             statement.arm_in_quote = False
             statement.validation_notes.append("The treatment group is named outside the event clause; its number binding needs review.")
+        statement.arm_context = sentences_naming(statement.arm, abstract)
     return None
 
 
