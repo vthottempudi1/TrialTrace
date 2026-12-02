@@ -4,7 +4,7 @@ Only explicit key=value pairs are read; nothing is guessed from free words. A ro
 problem message for the labeller to fix. This module never decides what a label should be."""
 import re
 
-KEYS = {"population", "cause", "grade", "all_cause", "treatment_related", "measure", "detail", "scope", "family", "evidence"}
+KEYS = {"population", "cause", "grade", "all_cause", "treatment_related", "measure", "detail", "scope", "family", "evidence", "alias"}
 DETAIL = {"total", "component", "unspecified"}
 SCOPE = {"serious", "non_serious", "unspecified"}
 MEASURE = {"participant_proportion", "time_to_event"}
@@ -46,6 +46,8 @@ def parse_note(note):
             problems.append("scope must be serious, non_serious or unspecified")
         else:
             fields["event_scope"] = pairs["scope"]
+    if pairs.get("alias"):                       # Test A (2026-12-02): extra accepted arm wordings from the abstract, separated by |
+        fields["arm_alias"] = [part.strip() for part in pairs["alias"].split("|") if part.strip()]
     if pairs.get("family"):
         fields["claim_family"] = pairs["family"]
     if "evidence" in pairs:

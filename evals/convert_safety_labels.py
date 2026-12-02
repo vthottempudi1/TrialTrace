@@ -50,6 +50,11 @@ def convert(rows, none_rows, cases, add, empty, evidence_log=None):
             continue
         group = row["group"]
         evidence = fields.pop("evidence_sentences", None)
+        arm_alias = fields.pop("arm_alias", None)
+        extra = {}
+        if arm_alias:      # accepted alternative arm wordings written by the labeller from the abstract; the usual default aliases stay
+            defaults = [] if group in ("all", "-") else [group + " group", group + "-treated patients"]
+            extra = {"aliases": {"arm": list(dict.fromkeys(defaults + arm_alias))}}
         if evidence and evidence_log is not None:
             evidence_log.append({"case_id": row["case_id"], "sentence": int(row["sentence"]), "kind": row["kind"],
                                  "term": row["term"], "group": group, "evidence_sentences": evidence})
@@ -58,7 +63,7 @@ def convert(rows, none_rows, cases, add, empty, evidence_log=None):
                 term=None if row["term"] == "-" else row["term"], count=number(row["count"], int),
                 denominator=number(row["denominator"], int), percent=number(row["percent"], float),
                 attribution=row["attribution"], **{k: v for k, v in fields.items() if k != "claim_family"},
-                **({"claim_family": fields["claim_family"]} if "claim_family" in fields else {}))
+                **({"claim_family": fields["claim_family"]} if "claim_family" in fields else {}), **extra)
         except Exception as error:      # a sentence number outside the abstract, a bad value, and so on
             problems.append(f"{where}: {error}")
     return problems
