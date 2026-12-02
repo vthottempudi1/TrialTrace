@@ -33,11 +33,19 @@ SAFETY_SENTENCE = re.compile(
 ANCHORED = re.compile(r"\s*(?:after|following|post|from|of|before|prior)\b", re.IGNORECASE)
 
 
+def family(text):
+    """calendar (months, years) or nominal (days, weeks) units. Calendar and nominal durations are linked only by protocol evidence, so unequal ones stay uncertain."""
+    calendar = re.search(r"\b(?:month|year)s?\b", text or "", re.IGNORECASE)
+    nominal = re.search(r"\b(?:day|week|wk)s?\b", text or "", re.IGNORECASE)
+    return "mixed" if calendar and nominal else "calendar" if calendar else "nominal" if nominal else "unknown"
+
+
 class Window(BaseModel):
     days: float | None
     code: str
     note: str = ""
     source: str = ""
+    family: str = "unknown"
     kind: str = "interval"      # interval = collected through/up to/over a stretch; point = "at week N" (an assessment time point)
 
 
@@ -54,6 +62,12 @@ def days(number, unit):
 
 
 def registry_window_dev(time_frame):
+    window = _registry_window_dev(time_frame)
+    window.family = family(window.source)
+    return window
+
+
+def _registry_window_dev(time_frame):
     """A fixed-length registry window in days, or None with the reason. Anything measured from treatment or with unrelated durations stays unresolved."""
     if not time_frame or not time_frame.strip():
         return Window(days=None, code="registry_none", note="the registry gives no time frame")
@@ -104,7 +118,7 @@ def own_sentence_windows(sentence):
             if ANCHORED.match(sentence[m.end():]):
                 continue
             kind = "point" if m.group(0).lower().startswith("at ") else "interval"
-            found.append(Window(days=days(m.group("number"), m.group("unit")), code="paper_same_sentence", source=m.group(0), kind=kind))
+            found.append(Window(days=days(m.group("number"), m.group("unit")), code="paper_same_sentence", source=m.group(0), kind=kind, family=family(m.group(0))))
     return found
 
 
@@ -118,23 +132,36 @@ def safety_sentence_windows(sentences, own_number):
         if not match:
             continue
         value = days(match.group("wnum"), "week") if match.group("wnum") else days(match.group("number"), match.group("unit"))
-        found.append(Window(days=value, code="paper_other_sentence", source=f"S{number}: {sentence.strip()[:200]}", kind="point" if match.group("prep").lower() == "at" else "interval"))
+        found.append(Window(days=value, code="paper_other_sentence", source=f"S{number}: {sentence.strip()[:200]}", kind="point" if match.group("prep").lower() == "at" else "interval", family=family(match.group(0)[match.start("prep") - match.start():])))
     return found
 
 
 def check_window_dev(sentences, own_number, time_frame, accept_time_points=False):
+    """Fail closed. "At week N" is an assessment time point; it counts only when another safety sentence explicitly states cumulative collection through the same time (both sentences recorded).
+    A calendar duration and a nominal-week duration that are not exactly equal stay uncertain: only protocol evidence could link them."""
     registry = registry_window_dev(time_frame)
     own = own_sentence_windows(sentences[own_number - 1])
-    chosen = own or safety_sentence_windows(sentences, own_number)
-    if chosen and not accept_time_points and all(w.kind == "point" for w in chosen) and registry.days is not None:
-        return DevWindowCheck(status="unclear", code="paper_window_time_point", reason='"at week N" can be an assessment time point, not a collection interval', paper=chosen, registry=registry)
-    distinct = sorted({w.days for w in chosen})
+    linked = safety_sentence_windows(sentences, own_number)
+    intervals = [w for w in own if w.kind == "interval"]
+    if intervals:
+        chosen = intervals
+    elif own:
+        linked_intervals = [w for w in linked if w.kind == "interval"]
+        chosen = own + linked_intervals if linked_intervals else own
+    else:
+        chosen = linked
     if registry.days is None:
         return DevWindowCheck(status="unclear", code=registry.code, reason=registry.note, paper=chosen, registry=registry)
     if not chosen:
         return DevWindowCheck(status="unclear", code="paper_window_missing", reason="no safety-collection window stated for this number or in a linked safety sentence", registry=registry)
+    if not accept_time_points and all(w.kind == "point" for w in chosen):
+        return DevWindowCheck(status="unclear", code="paper_window_time_point", reason='"at week N" is an assessment time point, not a collection interval, and no linked sentence states cumulative collection', paper=chosen, registry=registry)
+    distinct = sorted({w.days for w in chosen})
     if len(distinct) > 1:
         return DevWindowCheck(status="unclear", code="paper_window_ambiguous", reason="several different windows", paper=chosen, registry=registry)
     if distinct[0] != registry.days:
+        units = {w.family for w in chosen} | {registry.family}
+        if len(units) > 1 or "mixed" in units or "unknown" in units:
+            return DevWindowCheck(status="unclear", code="duration_units_differ", reason="calendar and nominal durations differ; only protocol evidence could link them", paper=chosen, registry=registry)
         return DevWindowCheck(status="differs", code="window_differs", reason=f"abstract {distinct[0]:g} days, registry {registry.days:g} days", paper=chosen, registry=registry)
     return DevWindowCheck(status="compatible", code="window_compatible", reason="same stated window", paper=chosen, registry=registry)

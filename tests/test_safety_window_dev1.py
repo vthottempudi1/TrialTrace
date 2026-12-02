@@ -58,10 +58,24 @@ def test_conflicting_windows_stay_unresolved():
     assert window(sentences, 2, "52 weeks").code == "paper_window_ambiguous"
 
 
-def test_equal_duration_in_different_units_still_differs():
-    assert window(["Through 52 weeks, nausea occurred in 12 of 100."], 1, "12 months").status == "differs"
+def test_52_weeks_and_12_months_are_not_assumed_equal():
+    check = window(["Through 52 weeks, nausea occurred in 12 of 100."], 1, "12 months")
+    assert check.status == "unclear" and check.code == "duration_units_differ"
 
 
 def test_nothing_stated_stays_unresolved():
     assert window(["Nausea occurred in 12 of 100 patients."], 1, "52 weeks").code == "paper_window_missing"
     assert window(["Through 52 weeks, nausea occurred in 12 of 100."], 1, None).status == "unclear"
+
+
+def test_at_week_counts_only_with_a_linked_cumulative_safety_sentence():
+    sentences = ["Safety was assessed through week 48.", "At week 48, headache occurred in 8 of 100 patients."]
+    check = window(sentences, 2, "48 weeks")
+    assert check.status == "compatible" and {w.code for w in check.paper} == {"paper_same_sentence", "paper_other_sentence"}
+    assert window(["Safety was assessed through week 52.", "At week 48, headache occurred in 8 of 100 patients."], 2, "48 weeks").code == "paper_window_ambiguous"
+
+
+def test_calendar_and_nominal_durations_that_are_not_equal_stay_uncertain():
+    check = window(["Long-term safety was evaluated up to 3 years.", "Nausea occurred in 12 of 100 patients."], 2, "From baseline up to the end of follow-up (up to Week 156)")
+    assert check.status == "unclear" and check.code == "duration_units_differ"
+    assert window(["Through 12 weeks, nausea occurred in 12 of 100."], 1, "52 weeks").status == "differs"
