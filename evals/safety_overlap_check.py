@@ -64,11 +64,12 @@ class Seen:
         return None
 
 
-def harvest_previous(root="evals", skip=("safety_v14",)):
-    """Every nct_id, pmid and abstract in earlier evaluation folders (json and jsonl). The folders in `skip` (the fresh draw itself) are not earlier sets."""
+def harvest_previous(root="evals", skip=("safety_v14",), skip_prefixes=()):
+    """Every nct_id, pmid and abstract in earlier evaluation folders (json and jsonl). The folders in `skip` (the fresh draw itself) are not earlier sets.
+    `skip_prefixes` (posix paths) leaves out candidate-decision dumps: files of trials that were walked but never labelled or run are not earlier-set cases."""
     seen = Seen()
     for path in Path(root).rglob("*"):
-        if path.suffix not in (".json", ".jsonl") or any(part in skip for part in path.parts):
+        if path.suffix not in (".json", ".jsonl") or any(part in skip for part in path.parts) or path.as_posix().startswith(tuple(skip_prefixes)):
             continue
         try:
             text = path.read_text(encoding="utf-8")

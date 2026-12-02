@@ -41,7 +41,7 @@ def test_draw_takes_the_first_eligible_candidates_in_the_saved_order(monkeypatch
     order = [f"NCT{n:08d}" for n in (5, 3, 9, 1, 7, 2)]
     (tmp_path / "candidate_order.json").write_text(json.dumps(order))
     (tmp_path / "excluded_trials_snapshot.json").write_text(json.dumps({"database_trials": ["NCT00000009"], "earlier_set_trials": [], "guard_test_trials": [], "earlier_set_pmids": [], "earlier_set_text_hashes": []}))
-    monkeypatch.setattr("evals.safety_overlap_check.harvest_previous", lambda *a, **k: Seen())
+    monkeypatch.setattr(testA, "earlier_sets", lambda: Seen())
     skipped = {3: "no_eligible_paper"}
     monkeypatch.setattr(select, "load_candidate", lambda nct, fetcher: candidate(int(nct[3:]), "skipped", skipped[int(nct[3:])]) if int(nct[3:]) in skipped else candidate(int(nct[3:])))
     monkeypatch.setattr(select, "Fetcher", lambda: None)
@@ -59,3 +59,19 @@ def test_label_freeze_refuses_once_a_model_run_exists(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as stop:
         testA.freeze_labels()
     assert "model run already exists" in str(stop.value)
+
+
+def test_candidate_decision_dumps_are_not_earlier_set_cases(tmp_path):
+    from evals.safety_overlap_check import harvest_previous
+    folder = tmp_path / "evals"
+    (folder / "setA").mkdir(parents=True)
+    (folder / "walked").mkdir()
+    (folder / "setA" / "cases.json").write_text(json.dumps([{"nct_id": "NCT00000001", "pmid": "11", "abstract": "used abstract text " * 5}]))
+    (folder / "walked" / "log.json").write_text(json.dumps({"logs": [{"nct_id": f"NCT0000010{n}", "pmid": f"9{n}"} for n in range(5)]}))
+    seen = harvest_previous(str(folder), skip=(), skip_prefixes=(str(folder / "walked").replace("\\", "/"),))
+    assert seen.ncts == {"NCT00000001"} and seen.pmids == {"11"}
+
+
+def test_the_walk_logs_of_v14_and_the_guard_test_are_listed_as_not_earlier_sets():
+    assert "evals/safety_v14/selection/sets.json" in testA.NOT_EARLIER_SETS and "evals/safety_guard_fresh/candidates.json" in testA.NOT_EARLIER_SETS
+    assert "evals/safety_v14/selection/trials/" in testA.NOT_EARLIER_SETS

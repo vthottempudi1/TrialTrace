@@ -113,6 +113,28 @@ def verify(folder=FOLDER, order=False):
     return verify_order(folder) if order else verify_system(folder)
 
 
+# Candidate-decision dumps of the v14 walk: the v14 challenge search walked EVERY candidate (11,476 trials decided, 1,702 abstracts saved) although only 117 trials were labelled and run.
+# Those files are not earlier-set cases; excluding them would remove every eligible trial (found 2026-12-02, superseded freeze 1). Earlier sets = trials that were labelled, run or scored.
+NOT_EARLIER_SETS = ("evals/safety_v14/selection/trials/", "evals/safety_v14/selection/abstracts/", "evals/safety_v14/selection/sources/", "evals/safety_v14/system_snapshot",
+                    "evals/safety_v14/candidate_order_superseded_1/", "evals/safety_v14/registry_pages.json", "evals/safety_v14/registry_nct_list.json", "evals/safety_v14/candidate_order.json",
+                    "evals/safety_v14/selection/sets.json",                      # its "logs" list every walked candidate; only the accepted sets are added below
+                    "evals/safety_guard_fresh/candidates.json")                   # its "log" lists every abstract walked; only the chosen 65 abstracts are added below
+
+
+def earlier_sets():
+    """Earlier-set trials, PMIDs and texts: everything labelled, run or scored, plus the accepted v14 sets and the 65 chosen guard-test abstracts."""
+    from evals.safety_overlap_check import harvest_previous
+    seen = harvest_previous("evals", skip=("safety_testA",), skip_prefixes=NOT_EARLIER_SETS)
+    sets = json.loads(Path("evals/safety_v14/selection/sets.json").read_text(encoding="utf-8"))["sets"]
+    for items in sets.values():
+        for item in items:
+            seen.add(item["nct_id"], item["pmid"], None)
+    from evals.safety_guard_fresh_reader import abstracts as guard_abstracts
+    for pmid, paper in guard_abstracts().items():
+        seen.add(paper.listed_nct_ids[0] if paper.listed_nct_ids else None, pmid, paper.abstract)
+    return seen
+
+
 def freeze_order():
     verify()
     if (FOLDER / "candidate_order_freeze.json").exists():
@@ -146,7 +168,7 @@ def freeze_order():
     ncts = sorted(set(ncts))
     with psycopg.connect(Settings().database_url) as conn:
         stored = sorted(list_trial_ids(conn))
-    previous = harvest_previous("evals", skip=("safety_testA",))             # includes v14 and the guard test folder (its PMIDs); NCT IDs of the guard test are added below
+    previous = earlier_sets()             # includes the v14 labelled and run cases and the guard test folder (its PMIDs); NCT IDs of the guard test are added below
     guard_trials = sorted(guard_test_trials())
     excluded = sorted(set(stored) | previous.ncts | set(guard_trials))
     eligible = [n for n in ncts if n not in set(excluded)]
@@ -209,7 +231,7 @@ def draw():
     from evals.safety_overlap_check import fill, harvest_previous
     order = json.loads((FOLDER / "candidate_order.json").read_text(encoding="utf-8"))
     snapshot = json.loads((FOLDER / "excluded_trials_snapshot.json").read_text(encoding="utf-8"))
-    previous = harvest_previous("evals", skip=("safety_testA",))
+    previous = earlier_sets()
     if sorted(previous.hashes) != snapshot["earlier_set_text_hashes"]:
         raise SystemExit("the earlier-set texts differ from the frozen snapshot; the draw is not reproducible")
     previous.ncts |= set(snapshot["database_trials"]) | set(snapshot["earlier_set_trials"]) | set(snapshot["guard_test_trials"])
