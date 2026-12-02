@@ -68,6 +68,36 @@ def context_rule(row, gold_arms, abstract):
     return False, "kept pending by the owner"
 
 
+# Detail-level amendments under the owner's clarified contract (class-term rule v1, 2026-12-02). Numbers are the rows of real/analysis/detail_mismatches.txt.
+DETAIL_AMEND = {9: "total", 10: "total",                  # "infection": an approved aggregate category reported as a whole ("most common" gives no hierarchy)
+                18: "total", 19: "total",                 # "injection-site reactions": approved aggregate category
+                20: "total", 21: "total",                 # treatment-related restricted class; no explicit broader parent (21 to confirm: it refers back to the serious TEAEs of S9)
+                22: "unspecified", 23: "unspecified"}     # hypoglycaemia is a standalone named event, not an approved category
+DETAIL_PENDING = {11: "unspecified"}                      # "infections and vascular disorders" joined by "and": one approved category and one not; owner to confirm
+DETAIL_UNCHANGED_TO_CONFIRM = [24, 25]                    # major bleeding is an approved category but S5 records a composite parent: explicit parent link takes precedence (owner to confirm)
+
+
+def detail_mismatch_rows(cases, references, outputs):
+    from evals.analyze_safety_v14_fields import pairs_for
+    rows = []
+    SCORING["canonical"] = True
+    with semantic_scoring(True):
+        for case_id, gold, reader in pairs_for(cases, references, outputs):
+            if not field_correct(gold, reader, "detail_level"):
+                rows.append({"number": len(rows) + 1, "case_id": case_id, "sentence": gold.sentence, "kind": gold.kind, "term": gold.term, "arm": gold.arm, "gold": gold.detail_level, "reader": reader.detail_level})
+    return rows
+
+
+def with_detail(references, rows, mapping):
+    copies = {cid: ref.model_copy(deep=True) for cid, ref in references.items()}
+    for number, level in mapping.items():
+        row = rows[number - 1]
+        for statement in copies[row["case_id"]].statements:
+            if (statement.sentence, statement.kind, statement.term, statement.arm) == (row["sentence"], row["kind"], row["term"], row["arm"]):
+                statement.detail_level = level
+    return copies
+
+
 def arm_similarity(gold, predicted):
     options = [gold.arm] + gold.aliases.get("arm", [])
     best = 0.0
