@@ -8,7 +8,7 @@ import json
 from evals import score_safety_v4
 from evals.safety_denominator_inherit_dev1 import inherit_denominators
 from evals.safety_semantic_scoring import semantic_scoring
-from evals.safety_v14_dev1 import ACCEPT_ALIAS, ALL_PARTICIPANTS, DETAIL_AMEND, DETAIL_PENDING, amended, context_accepted, detail_mismatch_rows, dev_pairing, with_detail
+from evals.safety_v14_dev1 import ACCEPT_ALIAS, ALL_PARTICIPANTS, DETAIL_AMEND, FORMER_DETAIL_AMEND, amended, context_accepted, detail_mismatch_rows, dev_pairing, with_detail
 from evals.safety_v14_real import REAL, build_references, load_cases
 from evals.safety_v4_reference import SCORING
 from trialtrace.safety.safety_baseline import safety_sentence_spans
@@ -44,9 +44,9 @@ def main():
     print("denominators inherited:", applied)
     detail_rows = detail_mismatch_rows(cases, refs, outputs)
     refs_detail = with_detail(refs, detail_rows, DETAIL_AMEND)
-    refs_detail_all = with_detail(refs, detail_rows, {**DETAIL_AMEND, **DETAIL_PENDING})
+    refs_detail_former = with_detail(refs, detail_rows, FORMER_DETAIL_AMEND)
     for name, data, use in (("arms+context rules only", outputs, refs), ("+ denominator guard", changed, refs), ("+ detail amendments", outputs, refs_detail),
-                            ("+ guard + detail amendments", changed, refs_detail), ("+ guard + detail + row 11", changed, refs_detail_all)):
+                            ("+ guard + detail amendments (revised)", changed, refs_detail), ("previous configuration (8 amendments)", changed, refs_detail_former)):
         items = [{"case": cases[c], "reference": use[c]} for c in cases]
         with semantic_scoring(True), dev_pairing(True):
             counts = score_safety_v4.score(items, data)

@@ -1,5 +1,5 @@
 {
-  "version": "class-terms-v1",
+  "version": "class-terms-v1.1",
   "status": "prospective labelling convention approved by the owner 2026-12-02; frozen v14 labels are NOT revised; development-reference amendments are kept separately (see evals/safety_v14_dev1.py DETAIL_AMEND)",
   "definitions": {
     "total": "all participants reported with a defined harm category, within the stated group, population and restrictions",
@@ -7,14 +7,36 @@
     "unspecified": "the text establishes neither an aggregate category nor a parent relationship"
   },
   "approved_aggregate_categories": {
-    "infections": ["infection", "infections", "serious infections"],
-    "gastrointestinal harms": ["gastrointestinal adverse events", "gastrointestinal disorders"],
-    "injection-site reactions": ["injection-site reactions"],
-    "genital mycotic infections": ["genital mycotic infections"],
-    "bleeding classes": ["major bleeding", "TIMI major hemorrhage", "life-threatening bleeding"],
-    "thrombotic events": ["thrombotic events"],
-    "malignancies": ["malignancies", "second primary malignancies"],
-    "ocular adverse events": ["ocular adverse events"]
+    "infections": [
+      "infection",
+      "infections",
+      "serious infections"
+    ],
+    "gastrointestinal harms": [
+      "gastrointestinal adverse events",
+      "gastrointestinal disorders"
+    ],
+    "injection-site reactions": [
+      "injection-site reactions"
+    ],
+    "genital mycotic infections": [
+      "genital mycotic infections"
+    ],
+    "bleeding classes": [
+      "major bleeding",
+      "TIMI major hemorrhage",
+      "life-threatening bleeding"
+    ],
+    "thrombotic events": [
+      "thrombotic events"
+    ],
+    "malignancies": [
+      "malignancies",
+      "second primary malignancies"
+    ],
+    "ocular adverse events": [
+      "ocular adverse events"
+    ]
   },
   "rules": [
     "An approved category reported as a whole is total.",
@@ -22,7 +44,11 @@
     "Plurals, 'most common', severity and relatedness do not establish hierarchy.",
     "Two named events joined by 'or' are one combined statement with unspecified detail unless a defined aggregate category supplies their meaning.",
     "Relatedness alone does not force component: 'treatment-related serious adverse events' can be total for that restricted class; it is component only when the source explicitly relates it to a broader reported parent.",
-    "An explicit recorded parent link (for example a composite defined in another sentence) takes precedence over an approved category name (owner to confirm; applied to major bleeding)."
+    "Precedence: explicit parent relationship -> component; otherwise approved aggregate category -> total; otherwise unspecified."
   ],
-  "list_changes": "any addition to the approved list is a new version with a date; examples are approved, not inferred from a noun"
+  "list_changes": "any addition to the approved list is a new version with a date; examples are approved, not inferred from a noun",
+  "change_record": [
+    "v1 (2026-12-02): definitions, approved categories, rules.",
+    "v1.1 (2026-12-02): precedence made explicit: an explicit parent relationship gives component; otherwise an approved aggregate category gives total; otherwise unspecified. Relatedness alone establishes no hierarchy. Rows decided: 'No serious TEAEs were related...' component (parent: the reported serious TEAEs); 'infections and vascular disorders' component (parent: the most common related serious adverse events; one combined statement); major bleeding component (parent: the composite defined in S5)."
+  ]
 }

@@ -68,13 +68,17 @@ def context_rule(row, gold_arms, abstract):
     return False, "kept pending by the owner"
 
 
-# Detail-level amendments under the owner's clarified contract (class-term rule v1, 2026-12-02). Numbers are the rows of real/analysis/detail_mismatches.txt.
+# Detail-level amendments under the owner's class-term convention (v1.1, 2026-12-02). Precedence: explicit parent relationship -> component; otherwise approved aggregate category -> total;
+# otherwise unspecified. Relatedness alone establishes no hierarchy. Numbers are the rows of real/analysis/detail_mismatches.txt.
 DETAIL_AMEND = {9: "total", 10: "total",                  # "infection": an approved aggregate category reported as a whole ("most common" gives no hierarchy)
                 18: "total", 19: "total",                 # "injection-site reactions": approved aggregate category
-                20: "total", 21: "total",                 # treatment-related restricted class; no explicit broader parent (21 to confirm: it refers back to the serious TEAEs of S9)
+                20: "total",                              # "No treatment-related deaths": restricted class, no explicit broader parent in the sentence
                 22: "unspecified", 23: "unspecified"}     # hypoglycaemia is a standalone named event, not an approved category
-DETAIL_PENDING = {11: "unspecified"}                      # "infections and vascular disorders" joined by "and": one approved category and one not; owner to confirm
-DETAIL_UNCHANGED_TO_CONFIRM = [24, 25]                    # major bleeding is an approved category but S5 records a composite parent: explicit parent link takes precedence (owner to confirm)
+DETAIL_PENDING = {}                                       # none left: the owner confirmed rows 11, 21, 24, 25 as component (their gold labels already say component)
+PARENT_EVIDENCE = {11: "S14: 'most common related serious adverse events were infections and vascular disorders' (one combined statement)",
+                   21: "S9: 'Serious TEAEs were reported by 25.9%' is the parent of S13 'No serious TEAEs were related to study drug'",
+                   24: "S5: the broader composite containing major bleeding (parent evidence)", 25: "S5: the broader composite containing major bleeding (parent evidence)"}
+FORMER_DETAIL_AMEND = {9: "total", 10: "total", 18: "total", 19: "total", 20: "total", 21: "total", 22: "unspecified", 23: "unspecified"}   # the configuration reported as 161/205
 
 
 def detail_mismatch_rows(cases, references, outputs):
