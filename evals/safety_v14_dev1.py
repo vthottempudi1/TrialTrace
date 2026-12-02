@@ -22,8 +22,8 @@ from evals.safety_v4_reference import FIELDS, SCORING, field_correct, matches
 ACCEPT_ALIAS = [5, 6, *range(12, 22), 29, 30, 31, 32, 33, 34, 43, 45, 46, 47, *range(48, 54), *range(54, 59), 63, 64, 65, 66, 67, 69, 70, 71, 73, 74, 76,   # shorter source name, one regimen
                 1, 2, 3, 4, 75, 42,                                                                                                                       # with/plus, extra modifier, regimen named without the drug
                 23, 24]                                                                                                                                   # two arms named by drug; pairing fixed separately
-CONTEXT_RULE_ROWS = [35, 36, 37, 38, 39, 40, 59, 60, 61, 62, 72, 77, 78]     # owner's conditional decisions, applied as context rules (below), not as unrestricted aliases
-STILL_PENDING = [26, 27, 28]                # "15 mg": a bare dose is not an arm name unless the sentence structure binds it to the drug
+CONTEXT_RULE_ROWS = [26, 27, 28, 35, 36, 37, 38, 39, 40, 59, 60, 61, 62, 72, 77, 78]     # owner's conditional decisions, applied as context rules (below), not as unrestricted aliases
+STILL_PENDING = []                          # the three "15 mg" rows were resolved from source context on 2026-12-02 (context rule 26-28)
 PENDING_ALIAS = [35, 36, 37, 38, 39, 40,    # raltegravir: the sentence names no group; "once daily" / "twice daily" follow the abstract's order (positional)
                  59,                         # "liraglutide" while the abstract also has IDegLira (contains liraglutide)
                  60, 61, 62,                 # "active regimen": a generic label for the single active arm
@@ -65,6 +65,18 @@ def context_rule(row, gold_arms, abstract):
         comparators = [a for a in gold_arms if a != gold]
         ok = gold.lower() == "placebo" and "matched placebo" in lowered and "historical" not in lowered and len(comparators) == 1
         return ok, "the control is explicitly the matched placebo; no other comparator" if ok else "comparator not explicitly placebo"
+    if row["number"] in (26, 27, 28):
+        # a bare dose ("15 mg") for "<drug> 15 mg": accepted only when that dose is attached to exactly one gold arm and EVERY mention of the dose in the abstract sits in a sentence that names the drug
+        text = abstract.replace(" ", " ")
+        dose = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*mg\s*", reader.replace(" ", " "), re.IGNORECASE)
+        if not dose:
+            return False, "reader arm is not a bare dose"
+        drug_words = words(gold) - words(reader) - {dose.group(1), "mg"}
+        holders = [a for a in gold_arms if re.search(rf"(?<![\d.]){dose.group(1)}\s*mg", a.replace(" ", " "))]
+        mentions = [s for s in re.split(r"(?<=[.;])\s+", text) if re.search(rf"(?<![\d.]){dose.group(1)}\s*mg(?!/)", s)]
+        every_mention_names_drug = bool(mentions) and all(drug_words & words(s) for s in mentions)
+        ok = bool(drug_words) and len(holders) == 1 and every_mention_names_drug
+        return ok, "the dose belongs to one regimen only and every mention of it in the abstract names that drug" if ok else "dose not unique to one regimen, or a mention without the drug"
     return False, "kept pending by the owner"
 
 

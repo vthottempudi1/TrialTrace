@@ -5,11 +5,28 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
+import pytest
 from streamlit.testing.v1 import AppTest
+from streamlit.testing.v1 import element_tree
 
 from tests.test_match_review import add_finding
 from trialtrace.review.export_findings import export_rows, to_csv, to_markdown
 from trialtrace.review.match_review import load_queue
+
+
+@pytest.fixture(autouse=True)
+def single_select_button_group_state(monkeypatch):
+    """Test-harness workaround, not an app fix. In Streamlit 1.51 the AppTest ButtonGroup treats the state of a single-select st.segmented_control (a plain string such as "All trials")
+    as a list and iterates its characters, so any run() raises ValueError ('A' is not in list). The dashboard itself works. The patch wraps a single value in a list before the original code runs."""
+    original = element_tree.ButtonGroup.indices.fget
+
+    def indices(self):
+        value = self.value
+        if isinstance(value, str) or not isinstance(value, (list, tuple)):
+            return [self.options.index(self.format_func(value))] if value is not None else []
+        return original(self)
+
+    monkeypatch.setattr(element_tree.ButtonGroup, "indices", property(indices))
 
 
 def test_reviews_persist_after_dashboard_reload_and_export(database_url, monkeypatch):
