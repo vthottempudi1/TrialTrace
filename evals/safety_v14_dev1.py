@@ -1,0 +1,128 @@
+"""DEVELOPMENT analysis v1 of the v14 real run (not validation). The frozen v14 scores are never replaced; this re-scores the SAME saved reader outputs with
+  (1) a pairing tie-break that prefers the semantically right arm,
+  (2) reference amendments decided by the owner (shorter source names accepted as aliases; all-participants totals recorded as no individual arm),
+and reports every variant beside the frozen result.
+
+  python -m evals.safety_v14_dev1
+
+Variants:  frozen | pairing | accepted | accepted+pending
+ - accepted: aliases and all-participants rows the owner's rules accept now (adjudicated case by case below)
+ - pending : rows where the owner must confirm the case (dropped 'alpha', 'controls' for 'placebo', elided drug name, positional or generic arm names)
+The reference's fuller arm description is kept as the statement's `arm`; the shorter source wording is added as an alias. Nothing is written to the frozen files."""
+import json
+from contextlib import contextmanager
+
+from evals import score_safety_v4
+from evals.analyze_safety_v14_fields import words
+from evals.safety_semantic_scoring import semantic_scoring
+from evals.safety_v14_real import REAL, build_references, load_cases
+from evals.safety_v4_reference import FIELDS, SCORING, field_correct, matches
+
+ACCEPT_ALIAS = [5, 6, *range(12, 22), 29, 30, 31, 32, 33, 34, 43, 45, 46, 47, *range(48, 54), *range(54, 59), 63, 64, 65, 66, 67, 69, 70, 71, 73, 74, 76,   # shorter source name, one regimen
+                1, 2, 3, 4, 75, 42,                                                                                                                       # with/plus, extra modifier, regimen named without the drug
+                23, 24]                                                                                                                                   # two arms named by drug; pairing fixed separately
+PENDING_ALIAS = [35, 36, 37, 38, 39, 40,    # raltegravir: the sentence names no group; "once daily" / "twice daily" follow the abstract's order (positional)
+                 59,                         # "liraglutide" while the abstract also has IDegLira (contains liraglutide)
+                 60, 61, 62,                 # "active regimen": a generic label for the single active arm
+                 72, 77, 78,                 # "controls" for the matched placebo; dropped "alpha"
+                 26, 27, 28]                 # "15 mg" with the drug elided in the source sentence
+ALL_PARTICIPANTS = [7, 8, 10, 11, 22, 25, 41, 44, 68, 79]   # the sentence's own total over all groups; each judged to state that scope
+SWAPPED = {23: 24, 24: 23}                 # the frozen pairing crossed these two identical zero statements
+KEPT_AS_READER_ERROR = [9]                  # "open-label CZP" for "CZP SFE": the phase is missing
+
+
+def arm_similarity(gold, predicted):
+    options = [gold.arm] + gold.aliases.get("arm", [])
+    best = 0.0
+    for option in options:
+        a, b = words(option), words(predicted.arm)
+        if a | b:
+            best = max(best, len(a & b) / len(a | b))
+    return best
+
+
+def pair_with_arm_tiebreak(labels, statements):
+    """Same maximum one-to-one matching as the frozen pairing, but ties are broken by arm similarity before reference order."""
+    edges = {i: sorted((j for j, st in enumerate(statements) if matches(gold, st)),
+                       key=lambda j: (-sum(field_correct(gold, statements[j], f) for f in FIELDS), -arm_similarity(gold, statements[j]), j))
+             for i, gold in enumerate(labels)}
+    assigned = {}
+
+    def assign(i, visited):
+        for j in edges[i]:
+            if j in visited:
+                continue
+            visited.add(j)
+            if j not in assigned or assign(assigned[j], visited):
+                assigned[j] = i
+                return True
+        return False
+
+    for i in range(len(labels)):
+        assign(i, set())
+    return {i: j for j, i in assigned.items()}
+
+
+@contextmanager
+def dev_pairing(on):
+    original = score_safety_v4.pair_statements
+    score_safety_v4.pair_statements = pair_with_arm_tiebreak if on else original
+    try:
+        yield
+    finally:
+        score_safety_v4.pair_statements = original
+
+
+def amended(references, rows, alias_rows, all_rows):
+    """Copies of the references with the chosen amendments. `rows` are the 79 arm-mismatch records of the frozen run (case, sentence, term, gold arm, reader arm)."""
+    copies = {cid: ref.model_copy(deep=True) for cid, ref in references.items()}
+    for number in alias_rows:
+        row = rows[number - 1]
+        alias = rows[SWAPPED[number] - 1]["reader_arm"] if number in SWAPPED else row["reader_arm"]     # a crosswise-paired row takes the other row's reader arm
+        for statement in copies[row["case_id"]].statements:
+            if statement.sentence == row["sentence"] and statement.kind == row["kind"] and statement.term == row["term"] and statement.arm == row["gold_arm"]:
+                statement.aliases.setdefault("arm", []).append(alias)
+    for number in all_rows:
+        row = rows[number - 1]
+        for statement in copies[row["case_id"]].statements:
+            if statement.sentence == row["sentence"] and statement.kind == row["kind"] and statement.arm == row["gold_arm"]:
+                statement.aliases.setdefault("arm", []).append(row["gold_arm"])      # keep the reference's full description
+                statement.arm = None                                                 # scope = all participants, no individual arm
+    return copies
+
+
+def variants():
+    cases = load_cases()
+    references, _ = build_references(cases)
+    rows = json.loads((REAL / "analysis" / "arm_mismatches.json").read_text(encoding="utf-8"))
+    outputs = {c: json.loads((REAL / "run" / f"{c}.json").read_text(encoding="utf-8")) for c in cases}
+    return cases, references, rows, outputs, {
+        "frozen": (references, False),
+        "pairing": (references, True),
+        "accepted": (amended(references, rows, ACCEPT_ALIAS, ALL_PARTICIPANTS), True),
+        "accepted+pending": (amended(references, rows, ACCEPT_ALIAS + PENDING_ALIAS, ALL_PARTICIPANTS), True)}
+
+
+def main():
+    cases, _, rows, outputs, versions = variants()
+    SCORING["canonical"] = True
+    report = {"note": "DEVELOPMENT analysis of the same saved reader outputs; the frozen scores are unchanged", "variants": {}}
+    for name, (refs, pairing) in versions.items():
+        report["variants"][name] = {}
+        for group, ids in {"all": list(cases), **{s: [c for c in cases if cases[c]["set"] == s] for s in "BAC"}}.items():
+            items = [{"case": cases[c], "reference": refs[c]} for c in ids]
+            with semantic_scoring(True), dev_pairing(pairing):
+                counts = score_safety_v4.score(items, outputs)
+            fields = counts["fields"]
+            report["variants"][name][group] = {"labels": counts["target_labels"], "matched": counts["target_matches"], "predicted": counts["accepted_target_predictions"],
+                                               "all_fields": counts["all_fields_correct"], "arm": f"{fields['arm']['correct']}/{fields['arm']['total']}",
+                                               "denominator": f"{fields['denominator']['correct']}/{fields['denominator']['total']}",
+                                               "detail_level": f"{fields['detail_level']['correct']}/{fields['detail_level']['total']}"}
+    (REAL / "analysis" / "dev1_scores.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    for name, groups in report["variants"].items():
+        for group, value in groups.items():
+            print(f"{name:17s} {group:3s} labels {value['labels']:3d} matched {value['matched']:3d} all_fields {value['all_fields']:3d} arm {value['arm']:8s} den {value['denominator']:8s} detail {value['detail_level']}")
+
+
+if __name__ == "__main__":
+    main()
