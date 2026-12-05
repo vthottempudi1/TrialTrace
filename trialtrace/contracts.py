@@ -11,7 +11,6 @@
 #                                        the outcomes the trial PLANNED (registry plan)
 #          ResultsOutcome, ResultsExtraction
 #                                        the outcomes the trial REPORTED in its posted results
-#          SafetyArm, SafetyEventCount, SafetyEvent, SafetyExtraction
 #                                        the adverse-event (side effect) data in the posted results
 #          Finding, StoredFinding        one answer to one question, and the same answer as saved with its review
 #
@@ -148,90 +147,6 @@ class ResultsExtraction(BaseModel):
     def absent_means_no_outcomes(self):
         if self.status == "absent" and self.outcomes:
             raise ValueError("an absent results section cannot have outcomes")
-        return self
-
-
-class SafetyArm(BaseModel):
-    """One treatment group (arm) from the adverse-event table a trial posted in the registry.
-
-    Each group has three headcounts, each as "affected out of at risk":
-      deaths  = participants who died (any cause)
-      serious = participants with at least one serious adverse event
-      other   = participants with at least one non-serious adverse event above the listing cutoff
-    Example: serious_affected=42, serious_at_risk=101 means 42 of 101 participants had a serious event.
-
-    Rule: a number the record does not give is None (unknown), never 0. A real 0 stays 0.
-    This is one group of one saved version of the record, kept exactly as the registry wrote it.
-    """
-
-    nct_id: str = Field(pattern=NCT_ID_PATTERN)
-    content_hash: str = Field(pattern=HASH_PATTERN)
-    position: int = Field(ge=0)                       # index in eventGroups
-    group_id: str = Field(min_length=1)               # the registry's own id, e.g. EG000
-    title: str = Field(min_length=1)
-    description: str | None = None
-    deaths_affected: int | None = Field(default=None, ge=0)
-    deaths_at_risk: int | None = Field(default=None, ge=0)
-    serious_affected: int | None = Field(default=None, ge=0)
-    serious_at_risk: int | None = Field(default=None, ge=0)
-    other_affected: int | None = Field(default=None, ge=0)
-    other_at_risk: int | None = Field(default=None, ge=0)
-    looks_pooled: bool = False                        # True if the title starts with total / overall / all / combined / pooled: the group may repeat people already in other groups, so never add it to the others
-
-
-class SafetyEventCount(BaseModel):
-    """The numbers one listed event has for one treatment group (matched to an arm by group_id).
-
-    affected = participants who had this event, at_risk = participants counted for it,
-    events = how many times it occurred (one person can have it more than once; often not given).
-    None = the record does not say.
-    """
-
-    group_id: str = Field(min_length=1)
-    affected: int | None = Field(default=None, ge=0)
-    at_risk: int | None = Field(default=None, ge=0)
-    events: int | None = Field(default=None, ge=0)    # number of occurrences; often missing
-
-
-class SafetyEvent(BaseModel):
-    """One adverse event as listed in the registry table, with its numbers for each treatment group.
-
-    kind says which list it came from: "serious" (serious adverse events) or "other" (non-serious events;
-    the registry only lists those above the frequency threshold). The same term can appear twice in one list
-    with different numbers; both rows are kept.
-    """
-
-    nct_id: str = Field(pattern=NCT_ID_PATTERN)
-    content_hash: str = Field(pattern=HASH_PATTERN)
-    kind: Literal["serious", "other"]
-    position: int = Field(ge=0)                       # index within its own list (seriousEvents or otherEvents)
-    term: str | None = None                           # kept exactly; may be a whole sentence; None = the row has no term (real case: only notes)
-    notes: str | None = None                          # the registry's free-text note on the row
-    organ_system: str | None = None
-    vocabulary: str | None = None                     # free text as given, e.g. "MedDRA 25.1"
-    assessment_type: Literal["systematic", "non_systematic"] | None = None
-    counts: list[SafetyEventCount] = Field(default_factory=list)
-
-
-class SafetyExtraction(BaseModel):
-    """Everything the registry's adverse-event section says, read from one saved version of a trial.
-
-    status "ok"     = the trial posted adverse-event data (it can still be empty)
-    status "absent" = the record has no adverse-event section; this does NOT mean the trial had no side effects
-    The "unknown" case (never read) is not a status here: the database gives None for that.
-    """
-
-    status: Literal["ok", "absent"]
-    frequency_threshold: float | None = None          # percent of participants; a non-serious event below this is NOT listed (0 = every event listed; None = not given)
-    time_frame: str | None = None
-    description: str | None = None
-    arms: list[SafetyArm] = Field(default_factory=list)
-    events: list[SafetyEvent] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def absent_means_empty(self):
-        if self.status == "absent" and (self.arms or self.events):
-            raise ValueError("an absent safety module cannot have arms or events")
         return self
 
 

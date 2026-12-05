@@ -48,13 +48,13 @@ def add_trial(conn, nct, *, sponsor="Acme Pharma", has_results=True, completion=
     save_snapshot(conn, snapshot, evidence, OutcomeExtraction(status="ok", outcomes=[outcome]))
 
 
-def test_every_stored_trial_gets_all_six_checks(conn):
+def test_every_stored_trial_gets_all_five_checks(conn):
     add_trial(conn, "NCT90000001")
     add_trial(conn, "NCT90000002", has_results=False)
     report = build_report(conn, AS_OF, "run-test")
     assert [t.nct_id for t in report.trials] == ["NCT90000001", "NCT90000002"]
     for trial in report.trials:
-        assert [f.check for f in trial.findings] == ["results_posted", "timeline", "registry_changes", "reported_outcomes", "safety_registry", "paper_outcomes"]
+        assert [f.check for f in trial.findings] == ["results_posted", "timeline", "registry_changes", "reported_outcomes", "paper_outcomes"]
         assert trial.findings[-1].category == "unknown"            # never checked against papers: unknown, not "nothing reported"
 
 
@@ -109,7 +109,7 @@ def test_one_failing_trial_does_not_cost_the_whole_report(conn, monkeypatch):
     failed, fine = report.trials
     assert [f.check for f in failed.findings] == ["report"] and failed.findings[0].category == "unknown"
     assert "RuntimeError" in failed.findings[0].limitations[0]
-    assert len(fine.findings) == 6                                    # the other trial is complete
+    assert len(fine.findings) == 5                                    # the other trial is complete
     assert "could not be built" in render_text(report)
 
 
@@ -151,7 +151,7 @@ def test_saving_a_run_keeps_every_finding_and_the_run_is_the_latest(conn):
     save_run(conn, report.run_id, report.as_of, report.all_findings())
     assert get_latest_run_id(conn) == "run-20261102T000000Z"
     stored = get_stored_findings(conn, report.run_id)
-    assert len(stored) == 6 and all(s.review_decision is None for s in stored)
+    assert len(stored) == 5 and all(s.review_decision is None for s in stored)
     changes = [s for s in stored if s.finding.check == "registry_changes"][0]
     assert changes.finding_id == "run-20261102T000000Z:NCT90000001:registry_changes"
     assert changes.finding.evidence_ids == report.trials[0].findings[2].evidence_ids
@@ -163,7 +163,7 @@ def test_a_second_run_does_not_change_the_first(conn):
     save_run(conn, "run-a", AS_OF, first.all_findings())
     second = build_report(conn, date(2027, 1, 1), "run-b")
     save_run(conn, "run-b", second.as_of, second.all_findings())
-    assert len(get_stored_findings(conn, "run-a")) == 6 and len(get_stored_findings(conn, "run-b")) == 6
+    assert len(get_stored_findings(conn, "run-a")) == 5 and len(get_stored_findings(conn, "run-b")) == 5
 
 
 def test_new_run_ids_look_like_timestamps():

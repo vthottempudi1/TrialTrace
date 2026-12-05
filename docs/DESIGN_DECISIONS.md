@@ -1,5 +1,7 @@
 # TrialTrace: Clinical Trial Evidence Intelligence Platform. Design decisions
 
+*2026-12-05: safety entries below are history; safety moved to the separate project SafetyTrace, where its later decisions (D200 to D225) are in `docs/SAFETY_DECISIONS.md`.*
+
 *2026-11-17: the project's final title is "TrialTrace: Clinical Trial Evidence Intelligence Platform" (used in the README, docs and dashboard).*
 
 Why the project is built the way it is. One entry per decision: the problem, what we chose,

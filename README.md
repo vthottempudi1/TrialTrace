@@ -32,9 +32,9 @@ The project combines deterministic registry checks, an LLM abstract reader, evid
 | Version | Scope | Status |
 | --- | --- | --- |
 | **v1 · Registry and abstract validation** | Validate registered trial outcomes against results published in the registry and linked paper abstracts. Track changes between captured registry versions, results-posting status, completion timelines, and sponsor reporting counts | Implemented |
-| **v2 · Safety** | Extract safety statements from abstracts and compare them with registry adverse-event evidence | Planned extension |
+| **v2 · Safety** | Extract safety statements from abstracts and compare them with registry adverse-event evidence | Moved to [SafetyTrace](../SafetyTrace) |
 
-**All safety-related work belongs to project v2.** This includes adverse-event ingestion and parsing, database tables and migrations, statement extraction, numeric and time-window comparisons, assisted matching, review tools, and supporting documentation.
+**All safety-related work now lives in the separate project [SafetyTrace](../SafetyTrace)** (moved 2026-12-05; git tag `pre-safetytrace-split` holds the last TrialTrace commit that contained it). This includes adverse-event ingestion and parsing, database tables and migrations, statement extraction, numeric and time-window comparisons, assisted matching, review tools, and supporting documentation.
 
 ## What a reviewer can do
 
@@ -242,7 +242,6 @@ trialtrace/
   parse/            Registry, posted-result, and paper parsers
   checks/           Results status, timelines, links, sponsor counts, patterns
   compare/          Registry differences and outcome-paper evidence matching
-  safety/           v2 safety modules and safety migrations
   db/               PostgreSQL repository and core migrations
   review/           Review queues, decisions, highlighting, exports
   match_papers.py   v1 outcome-abstract matching, answer reuse, call estimates

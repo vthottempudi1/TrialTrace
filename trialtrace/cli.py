@@ -12,10 +12,7 @@
 #     ingest          ingest_registry.py download trials and store them
 #     ingest-papers   ingest_papers.py   find and store the PubMed papers of stored trials
 #     match-papers    match_papers.py    LLM + baseline predictions: are the outcomes reported in the abstracts?
-#     read-safety     read_safety.py     LLM + baseline: which safety statements are in the abstracts? (compared in the report)
 #     rekey-sponsors  db/repository.py   recompute sponsor grouping keys
-#     backfill-safety backfill_safety.py fill in adverse-event data from saved raw files (no network)
-#     backfill-paper-evidence  backfill_safety.py  save paper evidence of stored runs under IDs that hold the PMID (no network)
 #     report          report.py          build a report from the stored trials
 #     review          review/review.py   record decisions about a report's findings
 #
@@ -80,7 +77,6 @@ from pathlib import Path
 import httpx
 import psycopg
 
-from trialtrace.safety.backfill_safety import backfill_paper_evidence, backfill_safety, backfill_safety_evidence
 from trialtrace.checks.patterns import run_pattern
 from trialtrace.config import Settings
 from trialtrace.db.repository import get_latest_run_id, list_trial_ids, recompute_sponsor_keys, save_run
@@ -88,7 +84,6 @@ from trialtrace.ingest_papers import PaperIngestResult, ingest_papers
 from trialtrace.ingest_registry import IngestResult, ingest_trial
 from trialtrace.match_papers import match_trial
 from trialtrace.paper_reader import probe_served_model, reader_settings
-from trialtrace.safety.read_safety import read_safety_for_trial
 from trialtrace.report import build_report, new_run_id, render_text
 from trialtrace.review.link_review import review_links
 from trialtrace.review.review import review_run
@@ -229,50 +224,6 @@ def run_match_papers(nct_ids: list[str], file_path: str | None, everything: bool
     print("All results are provisional until reviewed. 'Not identified' in an abstract does not mean the full paper omits the outcome.")
 
 
-def run_read_safety(nct_ids: list[str], file_path: str | None, everything: bool, refresh: bool = False, with_baseline: bool = False) -> None:
-    """Read the safety statements in paper abstracts with the LLM and the baseline, and store both answers."""
-    settings = Settings()
-    if settings.database_url is None:
-        raise SystemExit("TRIALTRACE_DATABASE_URL is not set (see .env)")
-    if settings.openai_api_key is None:
-        raise SystemExit("OPENAI_API_KEY is not set (see .env): the safety reader needs it")
-    run_id = f"safety-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
-
-    totals = Counter()
-    with psycopg.connect(settings.database_url) as conn:
-        ids = read_ids(nct_ids, file_path)
-        if everything:
-            ids = list_trial_ids(conn)
-        if not ids:
-            raise SystemExit("Give NCT IDs, --file ids.txt, or --all (this calls the model API, so it needs a choice)")
-        print(f"Safety run {run_id}: model {settings.paper_reader_model}, one call per abstract, at most {settings.paper_reader_max_papers} papers per trial")
-        served_model = probe_served_model(reader_settings(settings))        # about 20 tokens: which model version is being served now?
-        if served_model is None:
-            print("Warning: could not ask the API which model version is served; stored answers are reused without that check.")
-        else:
-            print(f"Model version served now: {served_model} (stored answers from another version are not reused)")
-        for nct_id in ids:
-            try:
-                summary = read_safety_for_trial(conn, settings, nct_id, run_id, refresh=refresh, served_model=served_model, include_baseline=with_baseline)
-                conn.commit()                                    # one trial at a time
-            except Exception as error:
-                conn.rollback()
-                print(f"{nct_id}  error  ({type(error).__name__})")
-                continue
-            skipped = f", {summary.papers_skipped} paper(s) NOT read (limit): PMID {', '.join(summary.skipped_pmids)}" if summary.papers_skipped else ""
-            print(f"{nct_id}  {summary.status}  papers={summary.papers_read} model-calls={summary.llm_calls} reused={summary.llm_reused} "
-                  f"failed={summary.llm_failed} statements: model {summary.model_statements} (rejected {summary.model_rejected}), "
-                  f"{'baseline ' + str(summary.baseline_statements) if with_baseline else 'baseline disabled'}{skipped}")
-            for name in ("papers_read", "llm_calls", "llm_reused", "llm_failed", "model_statements", "model_rejected", "baseline_statements"):
-                totals[name] += getattr(summary, name)
-
-    print()
-    print(f"Papers read: {totals['papers_read']}; model calls {totals['llm_calls']}, reused {totals['llm_reused']}, failed {totals['llm_failed']}")
-    print(f"Statements: model {totals['model_statements']} passed the code checks and {totals['model_rejected']} were rejected (kept with the reason); "
-          f"{'baseline ' + str(totals['baseline_statements']) if with_baseline else 'baseline disabled'}")
-    print("Nothing is compared with the registry yet. All results are provisional until reviewed.")
-
-
 def run_report(as_of_text: str | None, out_dir: str) -> None:
     """Build a report from the stored trials, save the run, write the text file, print a short summary."""
     settings = Settings()
@@ -331,31 +282,6 @@ def run_review_links(reviewer: str, nct_ids: list[str]) -> None:
             print("\nStopped. Answers already given are saved.")
 
 
-def run_backfill_safety() -> None:
-    """Read the adverse-event module of every stored version that has not been read yet (from the saved files)."""
-    settings = Settings()
-    if settings.database_url is None:
-        raise SystemExit("TRIALTRACE_DATABASE_URL is not set (see .env)")
-    with psycopg.connect(settings.database_url) as conn:
-        result = backfill_safety(conn)
-        evidence_added = backfill_safety_evidence(conn)
-        conn.commit()
-    print(f"Safety data filled in: {result.filled}; no safety module in the record: {result.absent}; "
-          f"raw file missing: {result.missing_file}; unreadable: {result.parse_error}")
-    print(f"Safety evidence rows added: {evidence_added}")
-
-
-def run_backfill_paper_evidence() -> None:
-    """Save the abstract and quote evidence of stored match runs and safety readings under the IDs that hold the PMID."""
-    settings = Settings()
-    if settings.database_url is None:
-        raise SystemExit("TRIALTRACE_DATABASE_URL is not set (see .env)")
-    with psycopg.connect(settings.database_url) as conn:
-        added = backfill_paper_evidence(conn)
-        conn.commit()
-    print(f"Paper evidence rows added: {added}")
-
-
 def run_rekey_sponsors() -> None:
     """Recompute the sponsor grouping keys of everything stored (run after the naming rules change)."""
     settings = Settings()
@@ -371,8 +297,6 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="trialtrace")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    commands.add_parser("backfill-paper-evidence", help="save abstract and quote evidence of stored runs under the IDs that hold the PMID (no network, safe to run twice)")
-    commands.add_parser("backfill-safety", help="read adverse-event data from the saved raw files of versions stored before safety existed (no network)")
     commands.add_parser("rekey-sponsors", help="recompute sponsor grouping keys after the naming rules change")
 
     review = commands.add_parser("review", help="record decisions about the findings of a report run")
@@ -403,46 +327,13 @@ def main(argv: list[str] | None = None) -> None:
     match.add_argument("--with-baseline", action="store_true", help="also run the optional code reader for diagnostics")
     match.add_argument("--refresh", action="store_true", help="ask the model again even where a stored answer exists")
 
-    safety = commands.add_parser("read-safety", help="LLM: extract safety statements from paper abstracts")
-    safety.add_argument("nct_ids", nargs="*", help="NCT IDs")
-    safety.add_argument("--file", help="a text file with one NCT ID per line")
-    safety.add_argument("--all", action="store_true", help="every stored trial (calls the model API for each abstract)")
-    safety.add_argument("--with-baseline", action="store_true", help="also run the optional code reader for diagnostics")
-    safety.add_argument("--refresh", action="store_true", help="ask the model again even where a stored answer exists")
-
-    assist = commands.add_parser("suggest-safety", help="LLM match suggestions from stored safety readings; never auto-approve")
-    assist.add_argument("nct_ids", nargs="+", help="trial IDs to inspect")
-    assist.add_argument("--limit", type=int, default=10, help="maximum new proposal packets (default 10)")
-    assist.add_argument("--out-dir", help="packet folder (default TRIALTRACE_SAFETY_MATCH_DIR)")
-    assist.add_argument("--prepare-only", action="store_true", help="write evidence packets without calling a model")
-
-    match_review = commands.add_parser("review-safety-match", help="record a human decision on a proposed safety match")
-    match_review.add_argument("packet", help="proposal JSON file")
-    match_review.add_argument("--reviewer", required=True)
-    match_review.add_argument("--decision", required=True, choices=("approved", "rejected", "unclear"))
-    match_review.add_argument("--reason", required=True)
-    match_review.add_argument("--window", choices=("same", "different", "unknown"), default="unknown")
-    match_review.add_argument("--population", choices=("same", "different", "unknown"), default="unknown")
-
     args = parser.parse_args(argv)
-    if args.command == "suggest-safety":
-        from trialtrace.safety.safety_assist_cli import suggest_safety
-        suggest_safety(read_ids(args.nct_ids, None), args.limit, args.out_dir, args.prepare_only)
-    elif args.command == "review-safety-match":
-        from trialtrace.safety.safety_assist_cli import review_safety_match
-        review_safety_match(args.packet, args.reviewer, args.decision, args.reason, args.window, args.population)
-    elif args.command == "ingest":
+    if args.command == "ingest":
         run_ingest(args.nct_ids, args.file)
     elif args.command == "ingest-papers":
         run_ingest_papers(args.nct_ids, args.file)
     elif args.command == "match-papers":
         run_match_papers(args.nct_ids, args.file, args.all, args.refresh, args.with_baseline)
-    elif args.command == "read-safety":
-        run_read_safety(args.nct_ids, args.file, args.all, args.refresh, args.with_baseline)
-    elif args.command == "backfill-safety":
-        run_backfill_safety()
-    elif args.command == "backfill-paper-evidence":
-        run_backfill_paper_evidence()
     elif args.command == "rekey-sponsors":
         run_rekey_sponsors()
     elif args.command == "report":

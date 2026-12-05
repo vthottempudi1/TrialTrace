@@ -44,7 +44,6 @@ The code baseline is an optional diagnostic (`--with-baseline`) for both readers
 name match cannot override population, definition, denominator or collection-window requirements. Reports do not
 make model calls. The outcome reader identifies the target trial explicitly and cache keys include that ID.
 
-The unseen safety v2 draw (30 trials / 127 abstracts (123 strict unseen)) has labels for its first 30 trials (drafted by AI, reviewed by the owner, 2026-11-11) and 10 added trials still to label; nothing is frozen and no model has been run
 on it. The registry wording audit found no candidate wording pairs, so no such helper is built. Historical workflow
 milestones below retain their old evaluation context; current details are in `LLM_IMPROVEMENT_ITERATION.md`.
 
@@ -221,32 +220,9 @@ Key points
 
 ---
 
-## 3. Safety workflow (question 6: built, evaluated six times, not validated, PARKED since 2026-11-13, D86)
+## 3. Safety workflow
 
-Same shape as 5b, with a safety contract. Built so far: the registry side (parse, store) and a registry-only finding per trial (deaths, serious events, top serious events per group, with evidence; `checks/safety_registry.py`). On the paper side the code baseline reader is built (`compare/safety_baseline.py`: death, serious and named-event sentences with their numbers). The model reader is built too (`compare/safety_llm.py`, run with `read-safety`): one call per abstract, every statement checked by code, the LLM answer and any enabled baseline answer stored separately in `safety_readings` / `safety_statements`. The comparison rules are built as plain code (`compare/safety_compare.py`: definition, group, registry number, population, then the numbers); the roll-up (`compare/safety_rollup.py`) gives one finding per safety quantity per trial (deaths, serious events, each named event) in the report and the review queue. The original safety evaluation (S9) is complete; its limits and the unrun independent v2 holdout are documented in `LLM_IMPROVEMENT_ITERATION.md`.
-
-```mermaid
-flowchart TD
-  REG[("adverse events posted in the registry<br/>only for trials with posted results")] --> SP["parse into SafetyEvent<br/>event, arm, count, denominator, period, grade, threshold"]
-  PAP[("confirmed paper abstract")] --> SX["LLM extraction<br/>safety events, each field with a quote"]
-  SX --> SV["code check: quotes appear in the text"]
-  SP --> SM["match events, code first<br/>then bounded LLM question"]
-  SV --> SM
-  SM --> SC{"fields needed<br/>to compare present?"}
-  SC -->|"no"| NE["not enough detail to compare<br/>never called a discrepancy"]
-  SC -->|"yes"| SR["compare counts, denominators, periods<br/>units normalised first"]
-  SR --> FD["Findings for review"]
-  NE --> FD
-
-  classDef built fill:#d1fae5,stroke:#059669,color:#064e3b
-  class REG,SP,PAP,SX,SV,SM,SC,NE,SR,FD built
-```
-
-Key points
-- A missing denominator, period or grade means "not enough detail to compare", never a discrepancy.
-- Different reporting thresholds or periods are not discrepancies by themselves.
-
----
+Safety (side effects) was split out on 2026-12-05 into the separate project SafetyTrace (`../SafetyTrace`; last TrialTrace commit holding it: git tag `pre-safetytrace-split`). Its release test did not pass its gates, so it is assisted review only. Its workflow is documented in `SafetyTrace/docs/`.
 
 ## 3B. Dashboard workflow (2026-11-13, D85)
 
@@ -383,7 +359,7 @@ flowchart LR
 | 5a Registered outcomes changed? | Registry, two versions | Code | Built |
 | 5b (results arm) Posted results match the registered outcomes? | Registry only | Code | Built |
 | 5b (paper arm) Paper reports the registered outcomes? | Registry + PubMed | LLM reads, code checks and decides | Built, evaluated on small sets |
-| 6 Side effects match? | Registry + PubMed | LLM reads safety statements, code checks and compares | Built; first evaluation done, comparison not validated |
+| 6 Side effects match? | (moved) | Separate project SafetyTrace | Assisted review only; release test failed its gates |
 
 ### What a person sees
 

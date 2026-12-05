@@ -69,8 +69,6 @@
 #              outcomes is set to None ("unknown"), and we CONTINUE.
 #         A bad outcomes section must not cost us the whole snapshot.
 #
-# Step 5c. Parse the adverse-event module (parse_safety); a problem is recorded as "safety_ParseError", safety stays unknown.
-#         Also builds the evidence the safety finding cites (safety_evidence).
 #
 # Step 5b. Parse the posted-results outcomes (parse_results_outcomes)
 #         The outcomes the trial REPORTED (only trials that posted results have
@@ -120,13 +118,11 @@ import httpx
 import psycopg
 from pydantic import BaseModel, ValidationError
 
-from trialtrace.safety.safety_registry import safety_evidence
 from trialtrace.config import Settings
 from trialtrace.contracts import NCT_ID_PATTERN
 from trialtrace.db.repository import save_failure, save_snapshot
 from trialtrace.parse.registry_parser import ParseError, extract_evidence, parse_outcomes, parse_study
 from trialtrace.parse.results_parser import extract_results_evidence, parse_results_outcomes
-from trialtrace.safety.safety_parser import parse_safety
 from trialtrace.pipeline_events import record_event, record_started
 from trialtrace.sources.raw_store import save_raw
 from trialtrace.sources.registry import RegistryFetch, fetch_study
@@ -245,14 +241,6 @@ def _ingest_trial(
     except (ParseError, ValidationError):
         save_failure(conn, nct_id, "parse", "results_ParseError", attempts)
 
-    # Step 5c: the adverse-event module (safety); same rule, a problem here keeps the snapshot
-    safety = None
-    try:
-        safety = parse_safety(fetch.body, stored)
-        evidence = evidence + safety_evidence(safety, stored.retrieved_at)      # so the safety finding can cite its numbers
-    except (ParseError, ValidationError):
-        save_failure(conn, nct_id, "parse", "safety_ParseError", attempts)
-
     # Step 6: store
-    is_new = save_snapshot(conn, snapshot, evidence, outcomes, results, safety)
+    is_new = save_snapshot(conn, snapshot, evidence, outcomes, results)
     return IngestResult(nct_id=nct_id, status="new_version" if is_new else "unchanged", attempts=attempts)

@@ -14,8 +14,6 @@
 #     run_all patterns       (checks/patterns.py)          question 4, across trials
 #     check_registry_changes (compare/registry_changes.py) question 5a
 #     check_reported_outcomes (compare/reported_outcomes.py) question 5b, results arm
-#     check_safety_registry  (checks/safety_registry.py)   question 6, registry side only: deaths, serious events (no comparison)
-#     check_safety_summary   (compare/safety_rollup.py)    question 6: abstract safety numbers against the registry, one finding per quantity
 #     check_paper_summary    (compare/paper_rollup.py)     question 5b, paper arm: one finding per registered outcome
 #     check_paper_outcomes   (compare/paper_outcomes.py)   question 5b, paper arm: the per-paper detail (LLM + baseline)
 #     save_run               (db/repository.py)            keeps the run as history
@@ -82,16 +80,14 @@ from pydantic import BaseModel, Field
 
 from trialtrace.checks.patterns import PatternResult, run_all
 from trialtrace.checks.results_posted import check_results_posted
-from trialtrace.safety.safety_registry import check_safety_registry
 from trialtrace.checks.timeline import check_timeline
 from trialtrace.checks.track_record import SponsorRecord, track_record
 from trialtrace.compare.paper_outcomes import check_paper_outcomes
 from trialtrace.compare.paper_rollup import check_paper_summary
 from trialtrace.compare.registry_changes import check_registry_changes
 from trialtrace.compare.reported_outcomes import check_reported_outcomes
-from trialtrace.safety.safety_rollup import check_safety_summary
 from trialtrace.contracts import Finding
-from trialtrace.db.repository import get_evidence, get_latest_snapshot, get_safety, list_trial_ids
+from trialtrace.db.repository import get_evidence, get_latest_snapshot, list_trial_ids
 
 
 class TrialReport(BaseModel):
@@ -138,8 +134,6 @@ def build_trial_report(conn: psycopg.Connection, nct_id: str, as_of: date) -> Tr
         check_timeline(nct_id, snapshot, evidence, as_of),
         check_registry_changes(conn, nct_id).to_finding(),
         check_reported_outcomes(conn, nct_id).to_finding(),
-        check_safety_registry(nct_id, snapshot, get_safety(conn, nct_id, snapshot.content_hash), evidence),   # safety S4: registry numbers only
-        *check_safety_summary(conn, nct_id),            # safety S8: abstract numbers against the registry, one finding per quantity
         *check_paper_summary(conn, nct_id),             # question 5b, paper arm: one finding per registered outcome (the review unit)
         *check_paper_outcomes(conn, nct_id),            # ... and one per outcome per paper (the detail), or one 'unknown' if never matched
     ]

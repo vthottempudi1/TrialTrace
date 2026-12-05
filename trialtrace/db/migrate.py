@@ -15,7 +15,6 @@ import psycopg
 from trialtrace.config import Settings
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
-SAFETY_MIGRATIONS_DIR = Path(__file__).parent.parent / "safety" / "migrations"
 
 
 def apply_migrations(database_url: str) -> list[str]:
@@ -29,7 +28,7 @@ def apply_migrations(database_url: str) -> list[str]:
         done = {row[0] for row in conn.execute("SELECT name FROM schema_migrations")}
 
         migration_paths = sorted(
-            [*MIGRATIONS_DIR.glob("*.sql"), *SAFETY_MIGRATIONS_DIR.glob("*.sql")],
+            MIGRATIONS_DIR.glob("*.sql"),
             key=lambda path: path.name,
         )
         for path in migration_paths:

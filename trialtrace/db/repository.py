@@ -18,8 +18,7 @@ from psycopg.rows import dict_row                   # rows as dicts: {"nct_id": 
 
 from trialtrace.checks.paper_link import PaperLink
 from trialtrace.contracts import (
-    Evidence, Finding, OutcomeExtraction, RegisteredOutcome, ResultsExtraction, ResultsOutcome, SafetyArm,
-    SafetyEvent, SafetyEventCount, SafetyExtraction, Snapshot, StoredFinding,
+    Evidence, Finding, OutcomeExtraction, RegisteredOutcome, ResultsExtraction, ResultsOutcome, Snapshot, StoredFinding,
 )
 from trialtrace.parse.pubmed_parser import Paper
 from trialtrace.parse.sponsor import normalize_sponsor
@@ -41,7 +40,6 @@ def save_snapshot(
     evidence: list[Evidence],
     outcomes: OutcomeExtraction | None = None,
     results: ResultsExtraction | None = None,
-    safety: SafetyExtraction | None = None,
 ) -> bool:
     """Save a snapshot, its evidence, its registered outcomes and its reported (results) outcomes together.
     Returns True if the content was new.
@@ -50,7 +48,7 @@ def save_snapshot(
     full sequence of sightings is kept (A -> B -> A) and latest_snapshots follows it.
     outcomes=None means outcomes were not extracted (stored as unknown, never as "none");
     a later call with the same content can fill them in, but never overwrites them.
-    results works the same way for the outcomes reported in posted results, and safety for the adverse-event module.
+    results works the same way for the outcomes reported in posted results.
     """
     row = snapshot.model_dump()
     row["source_url"] = str(snapshot.source_url)       # the database wants plain text, not a URL object
@@ -130,9 +128,6 @@ def save_snapshot(
                     """,
                     reported.model_dump(),
                 )
-
-        if safety is not None:
-            save_safety_rows(conn, snapshot.nct_id, snapshot.content_hash, safety)
 
         save_evidence(conn, evidence)
 
@@ -359,102 +354,6 @@ def get_results_outcomes(conn: psycopg.Connection, nct_id: str, content_hash: st
         )
         rows = cur.fetchall()
     return ResultsExtraction(status=status[0], outcomes=[ResultsOutcome(**row) for row in rows])
-
-
-def save_safety_rows(conn: psycopg.Connection, nct_id: str, content_hash: str, safety: SafetyExtraction) -> None:
-    """Fill in the adverse-event module of one saved version. Never overwrites: the status is set only while unknown."""
-    key = {"nct_id": nct_id, "content_hash": content_hash}
-    conn.execute(
-        "UPDATE snapshots SET safety_status = %(status)s "
-        "WHERE nct_id = %(nct_id)s AND content_hash = %(content_hash)s AND safety_status IS NULL",
-        {"status": safety.status, **key},
-    )
-    if safety.status == "absent":
-        return
-    conn.execute(
-        "INSERT INTO safety_module (nct_id, content_hash, frequency_threshold, time_frame, description) "
-        "VALUES (%(nct_id)s, %(content_hash)s, %(frequency_threshold)s, %(time_frame)s, %(description)s) "
-        "ON CONFLICT DO NOTHING",
-        {**key, "frequency_threshold": safety.frequency_threshold, "time_frame": safety.time_frame,
-         "description": safety.description},
-    )
-    for arm in safety.arms:
-        conn.execute(
-            """
-            INSERT INTO safety_arms (
-                nct_id, content_hash, position, group_id, title, description, deaths_affected, deaths_at_risk,
-                serious_affected, serious_at_risk, other_affected, other_at_risk, looks_pooled
-            ) VALUES (
-                %(nct_id)s, %(content_hash)s, %(position)s, %(group_id)s, %(title)s, %(description)s,
-                %(deaths_affected)s, %(deaths_at_risk)s, %(serious_affected)s, %(serious_at_risk)s,
-                %(other_affected)s, %(other_at_risk)s, %(looks_pooled)s
-            ) ON CONFLICT DO NOTHING
-            """,
-            arm.model_dump(),
-        )
-    for event in safety.events:
-        conn.execute(
-            """
-            INSERT INTO safety_events (
-                nct_id, content_hash, kind, position, term, notes, organ_system, vocabulary, assessment_type
-            ) VALUES (
-                %(nct_id)s, %(content_hash)s, %(kind)s, %(position)s, %(term)s, %(notes)s, %(organ_system)s,
-                %(vocabulary)s, %(assessment_type)s
-            ) ON CONFLICT DO NOTHING
-            """,
-            event.model_dump(exclude={"counts"}),
-        )
-        for order, count in enumerate(event.counts):
-            conn.execute(
-                """
-                INSERT INTO safety_event_counts (
-                    nct_id, content_hash, kind, event_position, position, group_id, affected, at_risk, events
-                ) VALUES (
-                    %(nct_id)s, %(content_hash)s, %(kind)s, %(event_position)s, %(order)s, %(group_id)s,
-                    %(affected)s, %(at_risk)s, %(events)s
-                ) ON CONFLICT DO NOTHING
-                """,
-                {**key, "kind": event.kind, "event_position": event.position, "order": order, **count.model_dump()},
-            )
-
-
-def get_safety(conn: psycopg.Connection, nct_id: str, content_hash: str) -> SafetyExtraction | None:
-    """The adverse-event module of one saved version, in the registry's own order.
-
-    None = never extracted for this version (unknown). That differs from status "absent" (the record has none)
-    and from status "ok" with no arms or events (an empty module).
-    """
-    status = conn.execute(
-        "SELECT safety_status FROM snapshots WHERE nct_id = %s AND content_hash = %s", (nct_id, content_hash),
-    ).fetchone()
-    if status is None or status[0] is None:
-        return None
-    if status[0] == "absent":
-        return SafetyExtraction(status="absent")
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            "SELECT frequency_threshold, time_frame, description FROM safety_module WHERE nct_id = %s AND content_hash = %s",
-            (nct_id, content_hash))
-        module = cur.fetchone() or {}
-        cur.execute(
-            "SELECT nct_id, content_hash, position, group_id, title, description, deaths_affected, deaths_at_risk, "
-            "serious_affected, serious_at_risk, other_affected, other_at_risk, looks_pooled "
-            "FROM safety_arms WHERE nct_id = %s AND content_hash = %s ORDER BY position", (nct_id, content_hash))
-        arms = [SafetyArm(**row) for row in cur.fetchall()]
-        cur.execute(
-            "SELECT nct_id, content_hash, kind, position, term, notes, organ_system, vocabulary, assessment_type "
-            "FROM safety_events WHERE nct_id = %s AND content_hash = %s ORDER BY kind DESC, position",   # serious before other
-            (nct_id, content_hash))
-        event_rows = cur.fetchall()
-        cur.execute(
-            "SELECT kind, event_position, group_id, affected, at_risk, events FROM safety_event_counts "
-            "WHERE nct_id = %s AND content_hash = %s ORDER BY kind, event_position, position", (nct_id, content_hash))
-        counts: dict[tuple, list] = {}
-        for row in cur.fetchall():
-            counts.setdefault((row["kind"], row["event_position"]), []).append(
-                SafetyEventCount(group_id=row["group_id"], affected=row["affected"], at_risk=row["at_risk"], events=row["events"]))
-    events = [SafetyEvent(**row, counts=counts.get((row["kind"], row["position"]), [])) for row in event_rows]
-    return SafetyExtraction(status="ok", arms=arms, events=events, **module)
 
 
 def save_papers(
@@ -706,73 +605,6 @@ def find_reusable_match(conn: psycopg.Connection, input_hash: str, served_model:
         params.append(served_model)
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(sql + " ORDER BY match_id DESC LIMIT 1", params)
-        return cur.fetchone()
-
-
-READING_COLUMNS = (
-    "safety_run_id", "nct_id", "pmid", "paper_raw_hash", "system", "model", "served_model", "prompt_hash",
-    "schema_version", "status", "document", "error_code", "reason", "raw_response", "input_tokens", "output_tokens",
-    "seconds", "input_hash", "reused_from",
-)
-STATEMENT_COLUMNS = (
-    "reading_id", "position", "kind", "term", "arm", "arm_in_quote", "affected", "denominator", "percent", "numbers",
-    "grade", "treatment_related", "cause", "all_cause", "negated", "sentence", "quote_text", "quote_start", "quote_end",
-    "rejected_code", "measure", "attribution_quote", "population", "population_scope_unverified",
-    "event_scope", "evidence_group", "detail_level", "validation_notes",
-)
-
-
-def save_safety_reading(conn: psycopg.Connection, reading: dict, statements: list[dict]) -> int:
-    """Save what one system read about safety in one abstract, with its statements. Insert-only. Returns the reading ID."""
-    with conn.transaction():                                # the reading and its statements: all saved or none
-        sql = (f"INSERT INTO safety_readings ({', '.join(READING_COLUMNS)}) "
-               f"VALUES ({', '.join(['%s'] * len(READING_COLUMNS))}) RETURNING reading_id")
-        reading_id = conn.execute(sql, [reading.get(column) for column in READING_COLUMNS]).fetchone()[0]
-        sql = f"INSERT INTO safety_statements ({', '.join(STATEMENT_COLUMNS)}) VALUES ({', '.join(['%s'] * len(STATEMENT_COLUMNS))})"
-        for position, statement in enumerate(statements):
-            row = {"treatment_related": False, "all_cause": False, "negated": False,
-                   "measure": "participant_proportion", "population_scope_unverified": False,
-                   "event_scope": "unspecified", "detail_level": "unspecified", "validation_notes": [], **statement,
-                   "reading_id": reading_id, "position": position}
-            conn.execute(sql, [row.get(column) for column in STATEMENT_COLUMNS])
-    return reading_id
-
-
-def get_safety_readings(conn: psycopg.Connection, nct_id: str, safety_run_id: str | None = None) -> list[dict]:
-    """The stored safety readings of one trial's papers (the newest run by default), each with its "statements" list."""
-    with conn.cursor(row_factory=dict_row) as cur:
-        if safety_run_id is None:
-            cur.execute(
-                "SELECT safety_run_id FROM safety_readings WHERE nct_id = %s ORDER BY created_at DESC, reading_id DESC LIMIT 1",
-                (nct_id,),
-            )
-            newest = cur.fetchone()
-            if newest is None:
-                return []
-            safety_run_id = newest["safety_run_id"]
-        cur.execute(
-            "SELECT * FROM safety_readings WHERE nct_id = %s AND safety_run_id = %s ORDER BY pmid::bigint, system",
-            (nct_id, safety_run_id),
-        )
-        readings = cur.fetchall()
-        for reading in readings:
-            cur.execute("SELECT * FROM safety_statements WHERE reading_id = %s ORDER BY position", (reading["reading_id"],))
-            reading["statements"] = cur.fetchall()
-    return readings
-
-
-def find_reusable_safety_reading(conn: psycopg.Connection, input_hash: str, served_model: str | None = None) -> dict | None:
-    """The newest stored model answer to exactly this question, if the model gave a usable answer (status ok).
-
-    Same rule as find_reusable_match: with served_model given, only an answer made by that served model counts.
-    """
-    sql = "SELECT * FROM safety_readings WHERE system = 'llm' AND input_hash = %s AND status = 'ok' AND raw_response IS NOT NULL"
-    params: list = [input_hash]
-    if served_model is not None:
-        sql += " AND served_model = %s"
-        params.append(served_model)
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(sql + " ORDER BY reading_id DESC LIMIT 1", params)
         return cur.fetchone()
 
 

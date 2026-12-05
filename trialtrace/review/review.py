@@ -73,7 +73,6 @@ import psycopg
 
 from trialtrace.compare.paper_outcomes import LOW_RISK_CATEGORIES
 from trialtrace.compare.paper_rollup import SUMMARY_HIGH_RISK, SUMMARY_LOW_RISK
-from trialtrace.safety.safety_rollup import SAFETY_HIGH_RISK, SAFETY_LOW_RISK
 from trialtrace.contracts import StoredFinding
 from trialtrace.db.repository import get_evidence_by_ids, get_stored_findings, save_review
 
@@ -87,8 +86,7 @@ NOTHING_TO_DECIDE = {"unknown", "no_registry_outcome_change", "reported_outcomes
 PLAIN_FACTS = {
     "results_available", "results_not_in_snapshot",
     "over_12_months", "within_12_months", "estimated_date",
-    "safety_registry_summary",                      # the registry's own adverse-event numbers, nothing compared
-} | LOW_RISK_CATEGORIES | SUMMARY_LOW_RISK | SAFETY_LOW_RISK     # paper results where both systems agree: still provisional, but not first in the queue
+} | LOW_RISK_CATEGORIES | SUMMARY_LOW_RISK     # paper results where both systems agree: still provisional, but not first in the queue
 
 # Words the project never uses to describe a trial; a difference is described, not judged
 VERDICT_WORDS = re.compile(
@@ -101,7 +99,7 @@ CHOICES = {"a": "approved", "e": "edited", "r": "rejected", "u": "unclear"}
 # Paper findings a person should look at first: the two systems disagree, the model could not match the
 # outcome, or its answer could not be used. Everything else that needs a decision comes next; plain facts
 # and paper results where both systems agree come last.
-HIGH_PRIORITY = {"paper_check_failed", "paper_systems_disagree", "paper_outcome_unclear"} | SUMMARY_HIGH_RISK | SAFETY_HIGH_RISK
+HIGH_PRIORITY = {"paper_check_failed", "paper_systems_disagree", "paper_outcome_unclear"} | SUMMARY_HIGH_RISK
 
 # The per-paper findings ("paper_outcome:<role>:<position>:<pmid>") are the supporting detail of the outcome-level
 # summary findings. The default queue holds the summaries, so one outcome is judged once; the detail comes with --all.
@@ -113,7 +111,7 @@ EVIDENCE_PREVIEW_CHARS = 300
 def is_plain_fact(stored: StoredFinding) -> bool:
     """A plain fact needs no judgment. An agreed paper result that did not read every listed paper is not one."""
     finding = stored.finding
-    if finding.category in (SUMMARY_LOW_RISK | SAFETY_LOW_RISK) and finding.evidence_completeness == "incomplete":
+    if finding.category in SUMMARY_LOW_RISK and finding.evidence_completeness == "incomplete":
         return False
     return finding.category in PLAIN_FACTS
 
@@ -121,7 +119,7 @@ def is_plain_fact(stored: StoredFinding) -> bool:
 def review_priority(stored: StoredFinding) -> int:
     """0 = high, 1 = normal, 2 = low. The review queue is ordered by this number."""
     category = stored.finding.category
-    if category == "unknown" and stored.finding.check.startswith(("safety_summary", "paper_outcome_summary")):
+    if category == "unknown" and stored.finding.check.startswith("paper_outcome_summary"):
         return 0
     if category in HIGH_PRIORITY:
         return 0
@@ -136,7 +134,7 @@ def needs_review(stored: StoredFinding, include_plain_facts: bool = False) -> bo
         return False
     category = stored.finding.category
     if category in NOTHING_TO_DECIDE:
-        return category == "unknown" and stored.finding.check.startswith(("safety_summary", "paper_outcome_summary"))
+        return category == "unknown" and stored.finding.check.startswith("paper_outcome_summary")
     if is_plain_fact(stored) and not include_plain_facts:
         return False
     if stored.finding.check.startswith(DETAIL_PREFIX) and not include_plain_facts:

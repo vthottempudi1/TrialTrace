@@ -18,7 +18,7 @@ import pytest
 
 from trialtrace.compare.registry_changes import check_registry_changes
 from trialtrace.config import Settings
-from trialtrace.db.repository import get_latest_snapshot, get_outcomes, get_results_outcomes, get_safety
+from trialtrace.db.repository import get_latest_snapshot, get_outcomes, get_results_outcomes
 from trialtrace.ingest_registry import MAX_ATTEMPTS, fetch_with_retries, ingest_trial, is_temporary
 
 NCT = "NCT90000088"
@@ -230,30 +230,3 @@ def test_fetch_with_retries_gives_up_after_the_limit(settings):
         fetch, attempts = fetch_with_retries(http, settings, NCT, sleep=sleeps.append)
     assert fetch.status == "unavailable" and attempts == 3 and sleeps == [1, 2]
 
-
-def test_the_safety_module_is_stored_with_the_snapshot(conn, settings):
-    record = copy.deepcopy(RECORD)
-    record["resultsSection"] = {"adverseEventsModule": {
-        "frequencyThreshold": "5", "eventGroups": [{"id": "EG000", "title": "Drug A", "seriousNumAffected": 2, "seriousNumAtRisk": 40}],
-        "seriousEvents": [{"term": "Anaemia", "stats": [{"groupId": "EG000", "numAffected": 2, "numAtRisk": 40}]}]}}
-    run(conn, settings, FakeRegistry(httpx.Response(200, content=json.dumps(record).encode())))
-    snapshot = get_latest_snapshot(conn, NCT)
-    stored = get_safety(conn, NCT, snapshot.content_hash)
-    assert stored.status == "ok" and stored.arms[0].serious_affected == 2 and stored.events[0].term == "Anaemia"
-
-
-def test_a_record_without_a_safety_module_is_stored_as_absent(conn, settings):
-    run(conn, settings, FakeRegistry(httpx.Response(200, content=record_with())))
-    snapshot = get_latest_snapshot(conn, NCT)
-    assert get_safety(conn, NCT, snapshot.content_hash).status == "absent"
-
-
-def test_a_bad_safety_module_does_not_lose_the_snapshot(conn, settings):
-    record = copy.deepcopy(RECORD)
-    record["resultsSection"] = {"adverseEventsModule": {"eventGroups": [{"title": "no id"}]}}
-    result, _ = run(conn, settings, FakeRegistry(httpx.Response(200, content=json.dumps(record).encode())))
-    assert result.status == "new_version"
-    snapshot = get_latest_snapshot(conn, NCT)
-    assert get_safety(conn, NCT, snapshot.content_hash) is None                  # unknown, not "none"
-    assert get_outcomes(conn, NCT, snapshot.content_hash) is not None
-    assert failures(conn) == [("parse", "safety_ParseError", 1)]
